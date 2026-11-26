@@ -4,11 +4,19 @@ A full-stack self-service shopping kiosk: customers browse tech products, reserv
 
 **Stack:** React 18 · ASP.NET Core (.NET 10) Web API · Entity Framework Core · SQL Server · JWT auth · Docker
 
-<!-- Add 2–4 screenshots or a short GIF here, e.g.:
-![Products page](docs/screenshots/products.png)
-![Cart with reservation timer](docs/screenshots/cart.png)
-![Admin dashboard](docs/screenshots/admin-dashboard.png)
--->
+![Product catalogue with the cart reservation timer](docs/screenshots/products.jpg)
+
+| Cart with reservation countdown | Wallet checkout |
+|---|---|
+| ![Cart](docs/screenshots/cart.jpg) | ![Checkout](docs/screenshots/checkout.jpg) |
+
+| Admin dashboard | Admin product management |
+|---|---|
+| ![Admin dashboard](docs/screenshots/admin-dashboard.jpg) | ![Admin products](docs/screenshots/admin-products.jpg) |
+
+| Order management | Assisted sale: shop for a customer |
+|---|---|
+| ![Admin orders](docs/screenshots/admin-orders.jpg) | ![Shop for a customer](docs/screenshots/admin-shop.jpg) |
 
 ---
 
@@ -46,17 +54,19 @@ The database is created, migrated and filled with demo data on first start.
 - Order history and transaction history
 
 **Admins**
-- Dashboard with a 7-day orders chart and recent orders
+- Dashboard with live figures (revenue, orders, users, low stock), a 7-day orders chart and recent orders
 - Product management (create, edit, delete, toggle availability) with image upload to Cloudinary
 - User management: create users, assign roles, top up wallets
-- Order and transaction logs
-- "Shop for a customer" mode for assisted sales at the kiosk
+- Order management: search and filter orders, complete pending orders by charging the customer's wallet
+- Transaction log of every top-up and purchase
+- "Shop for a customer" mode for assisted sales at the kiosk, with pickup or delivery
+- Responsive admin area: collapsible sidebar on desktop, slide-out menu on phones
 
 ## Engineering highlights
 
 - **Consistent stock handling:** stock is reserved when an item enters the cart, released on removal or expiry, and never deducted twice at checkout. Wallet charges, orders and stock changes run inside database transactions.
 - **Server-side authorization:** JWT authentication with ASP.NET Identity roles. Every money-moving endpoint takes the user from the token, not from the request body, so users can't act on another user's account or order.
-- **Tested:** 78 xUnit tests across all controllers (Moq, FluentAssertions, EF Core InMemory), including regression tests for the checkout, payment and top-up rules.
+- **Tested:** 77 xUnit tests across all controllers (Moq, FluentAssertions, EF Core InMemory), including regression tests for the checkout, payment and top-up rules.
 - **Shared UI design system:** design tokens in CSS variables plus shared `Button` and `Modal` components (accessible: focus handling, Escape to close, ARIA roles).
 - **Production-minded config:** no secrets in the repository (user-secrets locally, environment variables in Docker), config-driven CORS, health endpoint, structured logging with Serilog.
 
@@ -109,3 +119,7 @@ The frontend reads the API address from `REACT_APP_API_URL` (default `https://lo
 ```bash
 dotnet test KioskAPI.Tests
 ```
+
+## Credits
+
+Demo product photos are from [Unsplash](https://unsplash.com) (Unsplash License); see [`tech-kiosk-fr/public/images/products/CREDITS.md`](tech-kiosk-fr/public/images/products/CREDITS.md).

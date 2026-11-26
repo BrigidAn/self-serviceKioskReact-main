@@ -1,155 +1,46 @@
-.dashboard-container {
-  display: flex;
-  flex-direction: column;
-  gap: 2rem;
-  padding: 2rem;
-}
-
-/* ================= ACTION CARDS ================= */
-.action-cards-grid {
+.dash-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 1rem;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--space-5);
+  align-items: start;
 }
 
-.action-card {
-  background: #90aac085;
-  border-radius: 12px;
-  padding: 1rem;
-  text-align: center;
-  cursor: pointer;
-  transition: all 0.2s;
+.dash-grid .adm-panel + .adm-panel {
+  margin-top: 0;
 }
 
-.action-card:hover {
-  background: #1f2937;
-}
-
-.action-icon {
-  font-size: 2rem;
-  margin-bottom: 0.5rem;
-  color: #4f46e5;
-}
-
-/* ================= TABS ================= */
-.dashboard-tabs {
+.dash-panel-head {
   display: flex;
-  gap: 1rem;
-  margin-bottom: 1rem;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
 }
 
-.dashboard-tabs button {
-  padding: 0.5rem 1rem;
-  border: none;
-  border-radius: 8px;
-  background: rgba(255,255,255,0.1);
-  color: #fff;
-  cursor: pointer;
-  transition: all 0.2s;
+.dash-panel-head .adm-panel__title {
+  margin: 0;
 }
 
-.dashboard-tabs button.active {
-  background: #4f46e5;
-  color: #fff;
+.dash-link {
+  display: inline-block;
+  margin-top: var(--space-4);
+  color: var(--color-accent);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  text-decoration: none;
 }
 
-/* ================= SLIDING CONTENT ================= */
-.tab-content-wrapper {
+.dash-link:hover {
+  text-decoration: underline;
+}
+
+.dash-chart {
   width: 100%;
 }
 
-.tab-content {
-  display: flex;
-  transition: transform 0.4s ease;
-  width: 150%;
-}
-
-.tab-content > div {
-  width: 50%;
-}
-
-.full-width {
-  width: 100% !important;
-}
-/* ================= GLASS SECTIONS ================= */
-.glass-section {
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: 12px;
-  padding: 1.5rem;
-  backdrop-filter: blur(8px);
-  margin-bottom: 2rem;
-}
-
-
-.glass-section h3 {
-  color: #fff;
-  margin-bottom: 1rem;
-}
-
-.table-wrapper {
-  overflow-x: auto;
-}
-
-.glass-table {
-  width: 100%;
-  border-collapse: collapse;
-  color: #fff;
-}
-
-.glass-table th, .glass-table td {
-   padding: 0.75rem 1rem;
-   text-align: left;
-  }
-
-.glass-table thead {
-  border-bottom: 1px solid rgba(255,255,255,0.3);
-}
-
-.glass-table tbody tr {
-  transition: background 0.2s ease;
-}
-
-.glass-table tbody tr:hover {
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.glass-table th {
-  font-weight: 600;
-  font-size: 0.95rem;
-  color: #e5e7eb;
-}
-
-.glass-table td {
-  font-size: 0.9rem;
-}
-
-/* ================= ORDER FILTER BUTTONS ================= */
-.order-filters {
-  display: flex;
-  gap: 0.5rem;
-  margin-bottom: 1rem;
-}
-
-.order-filters button {
-  padding: 0.4rem 0.8rem;
-  border: none;
-  border-radius: 6px;
-  background: rgba(255,255,255,0.1);
-  color: #fff;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.order-filters button.active {
-  background: #4f46e5;
-  color: #fff;
-}
-
-.chart-section { min-height: 300px; }
-
-/* ================= RESPONSIVE ================= */
-@media (max-width: 768px) {
-  .action-cards-grid {
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+@media (max-width: 1200px) {
+  .dash-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -1,367 +1,336 @@
-import React, { useEffect, useState } from "react";
-import "./ShopforUsers.css";
-import AdminLayout from "../AdminLayout";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css";
-import { API_URL as BASE_API_URL } from "../../api/config";
+import { FiPlus, FiTrash2 } from "react-icons/fi";
+import AdminLayout from "../AdminLayout";
+import { PageHeader, Pagination, StatusBadge, formatMoney } from "../components/AdminUI";
+import { Button } from "../../components/ui";
+import { API_URL, authHeaders } from "../../api/config";
+import "./ShopforUsers.css";
 
-const API_URL = `${BASE_API_URL}`;
-const PAGE_SIZE = 6;
+const PAGE_SIZE = 8;
+const DELIVERY_FEE = 80;
+const PLACEHOLDER_IMG =
+  "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='44' height='44'><rect width='44' height='44' fill='%23cfd8dc'/></svg>";
+
+const readJson = async (res) => {
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+};
 
 export default function ShopForUser() {
   const [users, setUsers] = useState([]);
   const [products, setProducts] = useState([]);
+  const [selectedUserId, setSelectedUserId] = useState("");
   const [cart, setCart] = useState([]);
   const [account, setAccount] = useState(null);
-  const [selectedUserId, setSelectedUserId] = useState(null);
   const [search, setSearch] = useState("");
   const [quantityMap, setQuantityMap] = useState({});
   const [currentPage, setCurrentPage] = useState(1);
+  const [deliveryMethod, setDeliveryMethod] = useState("pickup");
   const [checkoutLoading, setCheckoutLoading] = useState(false);
-  const [loadingProducts, setLoadingProducts] = useState(true);
 
-  const token = localStorage.getItem("token");
+  /* ---------------- DATA ---------------- */
+  const fetchUsers = useCallback(async () => {
+    const res = await fetch(`${API_URL}/admin/users?page=1&pageSize=500`, { headers: authHeaders() });
+    const data = await readJson(res);
+    // only customers can be shopped for
+    setUsers((data?.data || []).filter((u) => !(u.roles || []).includes("Admin")));
+  }, []);
 
-  const fetchUsers = async () => {
-    const res = await fetch(`${API_URL}/admin/users?page=1&pageSize=60`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const data = await res.json();
-    setUsers(data.data || []);
-  };
-
-  const fetchProducts = async () => {
-    setLoadingProducts(true);
+  const fetchProducts = useCallback(async () => {
     try {
-      const res = await fetch(`${API_URL}/Product`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await res.json();
-      setProducts(Array.isArray(data) ? data : data.data || []);
+      const res = await fetch(`${API_URL}/product`, { headers: authHeaders() });
+      const data = await readJson(res);
+      setProducts(Array.isArray(data) ? data : data?.data || []);
     } catch {
       toast.error("Failed to load products");
-    } finally {
-      setLoadingProducts(false);
     }
-  };
+  }, []);
 
-  // Fetch cart and account
-const fetchCartAndAccount = async (userId) => {
-  if (!userId) return;
-
-  try {
-    // Fetch cart
-    const cartRes = await fetch(`${API_URL}/admin/cart/summary/${userId}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const cartTxt = await cartRes.text();
-    const cartData = cartTxt ? JSON.parse(cartTxt) : { items: [], expiry: null };
-
-    setCart(cartData.items || []);
-
-    // Fetch user account
-    const accRes = await fetch(`${API_URL}/user/account/${userId}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const accTxt = await accRes.text();
-    setAccount(accTxt ? JSON.parse(accTxt) : null);
-  } catch (err) {
-    toast.error("Failed to fetch cart or account");
-    console.error(err);
-  }
-};
-
+  const fetchCartAndAccount = useCallback(async (userId) => {
+    if (!userId) return;
+    try {
+      const [cartRes, accRes] = await Promise.all([
+        fetch(`${API_URL}/admin/cart/summary/${userId}`, { headers: authHeaders() }),
+        fetch(`${API_URL}/user/account/${userId}`, { headers: authHeaders() }),
+      ]);
+      const cartData = cartRes.ok ? await readJson(cartRes) : null;
+      setCart(cartData?.items || []);
+      setAccount(accRes.ok ? await readJson(accRes) : null);
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to load the customer's cart or wallet");
+    }
+  }, []);
 
   useEffect(() => {
     fetchUsers();
     fetchProducts();
-  }, []);
+  }, [fetchUsers, fetchProducts]);
 
   useEffect(() => {
+    setCart([]);
+    setAccount(null);
     if (selectedUserId) fetchCartAndAccount(selectedUserId);
-  }, [selectedUserId]);
+  }, [selectedUserId, fetchCartAndAccount]);
 
+  const selectedUser = users.find((u) => u.id === Number(selectedUserId));
 
+  const filteredProducts = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return products.filter((p) => !term || p.name.toLowerCase().includes(term) || (p.category || "").toLowerCase().includes(term));
+  }, [products, search]);
 
-  const filteredProducts = products.filter((p) =>
-    p.name.toLowerCase().includes(search.toLowerCase())
-  );
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / PAGE_SIZE));
+  const pageProducts = filteredProducts.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
-  const totalPages = Math.ceil(filteredProducts.length / PAGE_SIZE);
-  const paginatedProducts = filteredProducts.slice(
-    (currentPage - 1) * PAGE_SIZE,
-    currentPage * PAGE_SIZE
-  );
+  const itemsTotal = cart.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
+  const fee = deliveryMethod === "delivery" ? DELIVERY_FEE : 0;
+  const grandTotal = itemsTotal + fee;
+  const balance = Number(account?.balance ?? 0);
+  const canAfford = balance >= grandTotal;
 
-  const handlePageChange = (page) => {
-    if (page < 1 || page > totalPages) return;
-    setCurrentPage(page);
+  /* ---------------- CART ---------------- */
+  const addToCart = async (product) => {
+    if (!selectedUserId) return toast.warning("Choose a customer first");
+    const qty = quantityMap[product.productId] || 1;
+    if (qty > product.quantity) return toast.error(`Only ${product.quantity} in stock`);
+
+    try {
+      const res = await fetch(`${API_URL}/admin/cart/add`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ userId: Number(selectedUserId), productId: product.productId, quantity: qty }),
+      });
+      const data = await readJson(res).catch(() => null);
+      if (!res.ok) throw new Error(data?.message || "Could not add to cart");
+
+      toast.success(`${product.name} × ${qty} added`);
+      setQuantityMap((prev) => ({ ...prev, [product.productId]: 1 }));
+      await Promise.all([fetchCartAndAccount(selectedUserId), fetchProducts()]);
+    } catch (err) {
+      toast.error(err.message);
+    }
   };
-
-const addToCart = async (productId) => {
-  if (!selectedUserId) return toast.warning("Select a user first");
-
-  const product = products.find((p) => p.productId === productId);
-  if (!product || product.quantity === 0) return toast.error("Product out of stock");
-
-  const qty = quantityMap[productId] || 1;
-  if (qty > product.quantity) return toast.error("Exceeds stock");
-
-  try {
-    await fetch(`${API_URL}/admin/cart/add`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ userId: selectedUserId, productId, quantity: qty }),
-    });
-
-    toast.success("Added to cart");
-    setQuantityMap((prev) => ({ ...prev, [productId]: 1 }));
-
-    // ✅ Fetch fresh cart & expiry after adding
-    await fetchCartAndAccount(selectedUserId);
-
-    // Optionally refresh products
-    fetchProducts();
-  } catch (err) {
-    toast.error("Failed to add to cart");
-    console.error(err);
-  }
-};
-
 
   const removeFromCart = async (cartItemId) => {
-    if (!selectedUserId) return;
     try {
-      await fetch(`${API_URL}/admin/cart/remove/${cartItemId}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      toast.info("Item removed from cart");
-      await fetchCartAndAccount(selectedUserId);
-      fetchProducts();
-    } catch {
-      toast.error("Failed to remove item");
+      const res = await fetch(`${API_URL}/admin/cart/remove/${cartItemId}`, { method: "DELETE", headers: authHeaders() });
+      if (!res.ok) throw new Error("Could not remove the item");
+      await Promise.all([fetchCartAndAccount(selectedUserId), fetchProducts()]);
+    } catch (err) {
+      toast.error(err.message);
     }
   };
 
-  // Checkout
-const handleCheckout = async () => {
-  if (!selectedUserId) return toast.warning("Select a user first");
+  const handleCheckout = async () => {
+    if (!cart.length) return toast.warning("The cart is empty");
+    if (!canAfford) return toast.error("The customer's balance is too low");
 
-  // ✅ Always fetch latest cart & expiry
-  await fetchCartAndAccount(selectedUserId);
+    setCheckoutLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/checkout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ userId: Number(selectedUserId), deliveryMethod }),
+      });
+      const data = await readJson(res).catch(() => null);
+      if (!res.ok) throw new Error(data?.message || "Checkout failed");
 
-  if (!cart.length) return toast.warning("Cart is empty");
-
-  const latestCartTotal = cart.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
-  if (!account || account.balance < latestCartTotal) {
-    return toast.error("User does not have enough balance");
-  }
-
-  setCheckoutLoading(true);
-
-  try {
-    const res = await fetch(`${API_URL}/checkout`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ userId: selectedUserId, deliveryMethod: "delivery" }),
-    });
-
-    const data = await res.json();
-    setCheckoutLoading(false);
-
-    if (res.ok) {
-      toast.success(data.message || "Checkout successful");
-      await fetchCartAndAccount(selectedUserId);
-      fetchProducts();
-    } else {
-      toast.error(data.message || "Checkout failed");
+      toast.success(`Order placed for ${selectedUser?.name} · ${formatMoney(data?.totalAmount ?? grandTotal)} charged`);
+      await Promise.all([fetchCartAndAccount(selectedUserId), fetchProducts()]);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setCheckoutLoading(false);
     }
-  } catch (err) {
-    setCheckoutLoading(false);
-    toast.error("Checkout failed: " + err.message);
-  }
-};
-
-
-
-  const cartTotal = cart.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
+  };
 
   return (
     <AdminLayout>
-
-      <div className="shop-users-container">
-        <h1>🛒 Shop for Users</h1>
-
-        <div className="toolbar">
-          <select
-            className="user-dropdown"
-            value={selectedUserId || ""}
-            onChange={(e) => setSelectedUserId(+e.target.value)}
-          >
-            <option value="">Select User</option>
-            {users.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name} ({u.email})
-              </option>
-            ))}
-          </select>
-
-          <button
-            className="refresh-btn"
+      <PageHeader
+        title="Shop for a customer"
+        subtitle="Build an order at the counter and charge it to the customer's wallet."
+        actions={
+          <Button
+            variant="secondary"
             onClick={() => {
               fetchUsers();
               fetchProducts();
               if (selectedUserId) fetchCartAndAccount(selectedUserId);
-              toast.info("Data refreshed");
             }}
           >
             Refresh
-          </button>
-        </div>
+          </Button>
+        }
+      />
 
-        <input
-          className="search-input"
-          placeholder="Search products..."
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setCurrentPage(1);
-          }}
-        />
-
-        {selectedUserId && account && (
-          <div className="checkout-panel">
-            <p>
-              <strong>{users.find((u) => u.id === selectedUserId)?.name}'s Balance:</strong>{" "}
-              R {account.balance.toFixed(2)}
-            </p>
-
-            <p>
-              <strong>Cart Total:</strong> R {cartTotal.toFixed(2)}
-            </p>
-
-            <button
-                disabled={
-                  checkoutLoading ||
-                  !cart.length ||
-                  account.balance < cartTotal
-                }
-              onClick={handleCheckout}
+      <div className="shop-grid">
+        <section>
+          <div className="adm-toolbar">
+            <select
+              className="adm-select shop-customer"
+              value={selectedUserId}
+              onChange={(e) => setSelectedUserId(e.target.value)}
+              aria-label="Customer"
             >
-              {checkoutLoading ? "Processing..." : "Checkout for User"}
-            </button>
+              <option value="">Choose a customer…</option>
+              {users.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name} ({u.email})
+                </option>
+              ))}
+            </select>
+            <input
+              type="search"
+              className="ui-input adm-search"
+              placeholder="Search products…"
+              aria-label="Search products"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setCurrentPage(1);
+              }}
+            />
           </div>
-        )}
 
-        <div className="shop-layout">
-          <div className="products-table-wrapper">
-            <table className="products-table">
+          <div className="adm-table-wrap">
+            <table className="adm-table">
               <thead>
                 <tr>
-                  <th>Image</th>
-                  <th>Name</th>
-                  <th>Category</th>
-                  <th>Price</th>
+                  <th>Product</th>
+                  <th className="num">Price</th>
                   <th>Stock</th>
                   <th>Qty</th>
-                  <th>Action</th>
+                  <th className="actions"><span className="visually-hidden">Add</span></th>
                 </tr>
               </thead>
               <tbody>
-                  {Array.from({ length: PAGE_SIZE }).map((_, idx) => {
-                    const product = paginatedProducts[idx];
-                    if (!product) {
-                      return (
-                        <tr key={`placeholder-${idx}`} className="placeholder-row">
-                          {Array.from({ length: 7 }).map((_, col) => (
-                            <td key={col}>&nbsp;</td>
-                          ))}
-                        </tr>
-                      );
-                    }
-                    const isUnavailable = product.quantity === 0 || product.isAvailable === false;
-
+                {pageProducts.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="adm-empty">No products found</td>
+                  </tr>
+                ) : (
+                  pageProducts.map((p) => {
+                    const unavailable = !p.isAvailable || p.quantity <= 0;
                     return (
-                      <tr key={product.productId} className={isUnavailable ? "unavailable-product" : ""}>
+                      <tr key={p.productId} className={unavailable ? "is-dimmed" : ""}>
                         <td>
-                          <img
-                            src={product.imageUrl || "https://via.placeholder.com/60"}
-                            alt={product.name}
-                            className="table-img"
-                          />
+                          <span className="product-cell">
+                            <img
+                              className="adm-thumb"
+                              src={p.imageUrl || PLACEHOLDER_IMG}
+                              alt=""
+                              onError={(e) => {
+                                e.currentTarget.src = PLACEHOLDER_IMG;
+                              }}
+                            />
+                            <span>
+                              <span className="strong">{p.name}</span>
+                              <span className="adm-sub">{p.category}</span>
+                            </span>
+                          </span>
                         </td>
-                        <td>{product.name}</td>
-                        <td>{product.category}</td>
-                        <td>R {product.price.toFixed(2)}</td>
-                        <td>{isUnavailable ? "Out" : product.quantity}</td>
+                        <td className="num">{formatMoney(p.price)}</td>
+                        <td>{unavailable ? <StatusBadge tone="danger">Unavailable</StatusBadge> : p.quantity}</td>
                         <td>
                           <input
+                            className="qty-input"
                             type="number"
                             min="1"
-                            max={product.quantity}
-                            value={quantityMap[product.productId] || 1}
-                            disabled={isUnavailable}
+                            max={p.quantity}
+                            value={quantityMap[p.productId] || 1}
+                            disabled={unavailable}
+                            aria-label={`Quantity of ${p.name}`}
                             onChange={(e) =>
                               setQuantityMap((prev) => ({
                                 ...prev,
-                                [product.productId]: Math.min(
-                                  Math.max(+e.target.value, 1),
-                                  product.quantity
-                                ),
+                                [p.productId]: Math.min(Math.max(Number(e.target.value) || 1, 1), p.quantity),
                               }))
                             }
                           />
                         </td>
-                        <td>
-                          <button disabled={isUnavailable} onClick={() => addToCart(product.productId)}>
-                            Add
-                          </button>
+                        <td className="actions">
+                          <Button size="sm" disabled={unavailable || !selectedUserId} onClick={() => addToCart(p)}>
+                            <FiPlus aria-hidden="true" /> Add
+                          </Button>
                         </td>
                       </tr>
                     );
-                  })}
-                </tbody>
+                  })
+                )}
+              </tbody>
             </table>
           </div>
+          <Pagination page={currentPage} totalPages={totalPages} onChange={setCurrentPage} />
+        </section>
 
-          <div className="cart-panel">
-            <h2>🧾 Cart</h2>
-            {cart.length === 0 ? (
-              <p>No items</p>
-            ) : (
-              cart.map((i) => (
-                <div key={i.cartItemId} className="cart-item">
-                  <span>
-                    {i.productName} x{i.quantity}
-                  </span>
-                  <button onClick={() => removeFromCart(i.cartItemId)}>❌</button>
-                </div>
-              ))
-            )}
-            <p><strong>Total:</strong> R {cartTotal.toFixed(2)}</p>
-          </div>
-        </div>
+        <aside className="adm-panel shop-cart" aria-label="Customer cart">
+          <h2 className="adm-panel__title">
+            {selectedUser ? `${selectedUser.name}'s cart` : "Cart"}
+          </h2>
 
-            {totalPages > 1 && (
-              <div className="o-pagination">
-                <button onClick={() => handlePageChange(currentPage - 1)}>
-                  Prev
-                </button>
-                {[...Array(totalPages)].map((_, i) => (
-                  <button
-                    key={i}
-                    className={currentPage === i + 1 ? "active" : ""}
-                    onClick={() => handlePageChange(i + 1)}
-                  >
-                    {i + 1}
-                  </button>
+          {!selectedUser ? (
+            <p className="muted-text">Choose a customer to start an order.</p>
+          ) : (
+            <>
+              <p className="shop-balance">
+                Wallet balance <strong>{formatMoney(balance)}</strong>
+              </p>
+
+              {cart.length === 0 ? (
+                <p className="muted-text">No items yet. Add products from the list.</p>
+              ) : (
+                <ul className="shop-cart__items">
+                  {cart.map((i) => (
+                    <li key={i.cartItemId}>
+                      <span>
+                        {i.productName}
+                        <span className="adm-sub">{i.quantity} × {formatMoney(i.unitPrice)}</span>
+                      </span>
+                      <span className="shop-cart__line">
+                        {formatMoney(i.unitPrice * i.quantity)}
+                        <button
+                          type="button"
+                          className="shop-cart__remove"
+                          onClick={() => removeFromCart(i.cartItemId)}
+                          aria-label={`Remove ${i.productName}`}
+                        >
+                          <FiTrash2 />
+                        </button>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <fieldset className="shop-delivery">
+                <legend className="visually-hidden">Delivery method</legend>
+                {["pickup", "delivery"].map((m) => (
+                  <label key={m} className={`shop-delivery__option ${deliveryMethod === m ? "is-active" : ""}`}>
+                    <input type="radio" name="delivery" value={m} checked={deliveryMethod === m} onChange={() => setDeliveryMethod(m)} />
+                    {m === "pickup" ? "Pickup (free)" : `Delivery (${formatMoney(DELIVERY_FEE)})`}
+                  </label>
                 ))}
-                <button onClick={() => handlePageChange(currentPage + 1)}>
-                  Next
-                </button>
-              </div>
-            )}
+              </fieldset>
+
+              <dl className="shop-totals">
+                <div><dt>Items</dt><dd>{formatMoney(itemsTotal)}</dd></div>
+                <div><dt>Delivery</dt><dd>{formatMoney(fee)}</dd></div>
+                <div className="shop-totals__grand"><dt>Total</dt><dd>{formatMoney(grandTotal)}</dd></div>
+                <div><dt>Balance after</dt><dd className={canAfford ? "" : "shop-short"}>{formatMoney(balance - grandTotal)}</dd></div>
+              </dl>
+
+              {!canAfford && cart.length > 0 && (
+                <p className="form-error">Balance is {formatMoney(grandTotal - balance)} short. Top up the wallet under Users first.</p>
+              )}
+
+              <Button block size="lg" loading={checkoutLoading} disabled={!cart.length || !canAfford} onClick={handleCheckout}>
+                Charge {formatMoney(grandTotal)}
+              </Button>
+            </>
+          )}
+        </aside>
       </div>
     </AdminLayout>
   );

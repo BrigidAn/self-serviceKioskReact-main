@@ -1,4 +1,5 @@
 .checkout-container {
+  box-sizing: border-box;
   width: 100%;
   min-height: 100vh;
   padding: 20px;
@@ -35,7 +36,8 @@
   font-weight: bold;
   margin-top: 5px;
   color: white;
-  font-family: cursive;
+  font-family: var(--font-family);
+  font-weight: var(--weight-semibold);
   text-align: center;
 }
 
@@ -256,4 +258,9 @@
 
 .checkout-back {
   align-self: flex-start;
+}
+
+.checkout-confirm {
+  max-width: 420px;
+  margin: var(--space-2) auto 0;
 }

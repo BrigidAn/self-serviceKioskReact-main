@@ -1,60 +1,99 @@
 import React, { useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
-import { FaUsers, FaBoxOpen, FaHome, FaBars, FaClipboardList, FaShoppingBasket, FaShoppingBag, FaSignOutAlt } from "react-icons/fa";
+import {
+  FiBox,
+  FiChevronsLeft,
+  FiChevronsRight,
+  FiFileText,
+  FiGrid,
+  FiLogOut,
+  FiShoppingBag,
+  FiShoppingCart,
+  FiUsers,
+  FiX,
+} from "react-icons/fi";
+import { logout } from "../../utils/auth";
 import "./Sidebar.css";
 
-export default function Sidebar() {
+const MENU = [
+  { name: "Dashboard", icon: <FiGrid />, path: "/admin/dashboard" },
+  { name: "Orders", icon: <FiShoppingCart />, path: "/admin/orders" },
+  { name: "Products", icon: <FiBox />, path: "/admin/products" },
+  { name: "Users", icon: <FiUsers />, path: "/admin/users" },
+  { name: "Shop for customer", icon: <FiShoppingBag />, path: "/admin/shop" },
+  { name: "Transaction log", icon: <FiFileText />, path: "/admin/logs" },
+];
+
+/**
+ * Admin navigation.
+ * Desktop: fixed column, collapsible to icons. Small screens: off-canvas drawer (open/onClose from AdminLayout).
+ */
+export default function Sidebar({ open = false, onClose }) {
   const [collapsed, setCollapsed] = useState(false);
   const navigate = useNavigate();
 
-  const menuItems = [
-    { name: "Dashboard", icon: <FaHome />, path: "/admin/dashboard" },
-    { name: "Users", icon: <FaUsers />, path: "/admin/users" },
-    { name: "Products", icon: <FaBoxOpen />, path: "/admin/products" },
-    { name: "Logs", icon: <FaClipboardList />, path: "/admin/logs" },
-    { name: "Orders", icon: <FaShoppingBasket />, path: "/admin/orders" },
-    { name: "Shop For User", icon: <FaShoppingBag />, path: "/admin/shop" },
-  ];
-
   const handleLogout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("role");
+    logout();
     navigate("/");
   };
 
-
   return (
-    <aside className={`sidebar ${collapsed ? "collapsed" : ""}`}>
-      <div className="sidebar-header">
-        <h2 className={`logo ${collapsed ? "hidden" : ""}`}>My Admin</h2>
-        <button className="collapse-btn" onClick={() => setCollapsed(!collapsed)}>
-          <FaBars />
-        </button>
-      </div>
+    <>
+      {open && <div className="sidebar-overlay" onClick={onClose} aria-hidden="true" />}
 
-      <nav className="sidebar-nav">
-        {menuItems.map((item, index) => (
-          <NavLink
-            key={index}
-            to={item.path}
-            className="nav-item"
-            title={collapsed ? item.name : ""}
-          >
-            <span className="icon">{item.icon}</span>
-            {!collapsed && <span className="text">{item.name}</span>}
-          </NavLink>
-        ))}
-             <button
-          className="nav-item logout-btn"
-          onClick={handleLogout}
-          title={collapsed ? "Logout" : ""}
-        >
-          <span className="icon">
-            <FaSignOutAlt />
+      <aside className={`sidebar ${collapsed ? "is-collapsed" : ""} ${open ? "is-open" : ""}`} aria-label="Admin navigation">
+        <div className="sidebar__header">
+          <span className="sidebar__brand">
+            {collapsed ? (
+              <span className="sidebar__brand-mark">T</span>
+            ) : (
+              <>
+                Tech<span>Shack</span>
+                <small>Admin</small>
+              </>
+            )}
           </span>
-          {!collapsed && <span className="text">Logout</span>}
-        </button>
-      </nav>
-    </aside>
+          <button type="button" className="sidebar__close" onClick={onClose} aria-label="Close menu">
+            <FiX />
+          </button>
+        </div>
+
+        <nav className="sidebar__nav">
+          {MENU.map((item) => (
+            <NavLink
+              key={item.path}
+              to={item.path}
+              className={({ isActive }) => `sidebar__link ${isActive ? "is-active" : ""}`}
+              title={collapsed ? item.name : undefined}
+            >
+              <span className="sidebar__icon">{item.icon}</span>
+              <span className="sidebar__label">{item.name}</span>
+            </NavLink>
+          ))}
+        </nav>
+
+        <div className="sidebar__footer">
+          <button
+            type="button"
+            className="sidebar__link sidebar__collapse"
+            onClick={() => setCollapsed((c) => !c)}
+            title={collapsed ? "Expand sidebar" : undefined}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            <span className="sidebar__icon">{collapsed ? <FiChevronsRight /> : <FiChevronsLeft />}</span>
+            <span className="sidebar__label">Collapse</span>
+          </button>
+          <button
+            type="button"
+            className="sidebar__link sidebar__logout"
+            onClick={handleLogout}
+            title={collapsed ? "Log out" : undefined}
+          >
+            <span className="sidebar__icon"><FiLogOut /></span>
+            <span className="sidebar__label">Log out</span>
+          </button>
+        </div>
+      </aside>
+    </>
   );
 }

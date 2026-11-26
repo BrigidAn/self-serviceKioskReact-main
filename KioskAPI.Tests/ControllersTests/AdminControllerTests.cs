@@ -287,5 +287,36 @@ namespace KioskAPI.Tests.ControllersTests
       this._context.Orders.Should().HaveCount(1);
       this._context.OrderItems.Should().HaveCount(1);
     }
+
+    [Fact]
+    public async Task CompleteOrder_ChargesCustomerWallet_AndMarksPaid()
+    {
+      this._context.Orders.Add(new Order { OrderId = 10, UserId = 2, Status = "Pending", PaymentStatus = "Pending", TotalAmount = 120m });
+      this._context.Accounts.Add(new Account { AccountId = 5, UserId = 2, Balance = 200m });
+      await this._context.SaveChangesAsync();
+
+      var result = await this._controller.CompleteOrder(10);
+
+      result.Should().BeOfType<OkObjectResult>();
+      var order = await this._context.Orders.FindAsync(10);
+      order!.Status.Should().Be("Completed");
+      order.PaymentStatus.Should().Be("Paid");
+      (await this._context.Accounts.FindAsync(5))!.Balance.Should().Be(80m);
+      this._context.Transactions.Should().ContainSingle(t => t.OrderId == 10 && t.TotalAmount == 120m);
+    }
+
+    [Fact]
+    public async Task CompleteOrder_ReturnsBadRequest_WhenCustomerBalanceTooLow()
+    {
+      this._context.Orders.Add(new Order { OrderId = 11, UserId = 3, Status = "Pending", PaymentStatus = "Pending", TotalAmount = 500m });
+      this._context.Accounts.Add(new Account { AccountId = 6, UserId = 3, Balance = 100m });
+      await this._context.SaveChangesAsync();
+
+      var result = await this._controller.CompleteOrder(11);
+
+      result.Should().BeOfType<BadRequestObjectResult>();
+      (await this._context.Orders.FindAsync(11))!.PaymentStatus.Should().Be("Pending");
+      (await this._context.Accounts.FindAsync(6))!.Balance.Should().Be(100m);
+    }
   }
 }

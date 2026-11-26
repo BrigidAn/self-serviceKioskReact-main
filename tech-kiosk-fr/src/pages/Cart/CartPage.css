@@ -51,7 +51,8 @@
 
 .cart-title {
   font-size: 2rem;
-  font-family: cursive;
+  font-family: var(--font-family);
+  font-weight: var(--weight-semibold);
   color: white;
   text-align: center;
   margin-bottom: 1.5rem;

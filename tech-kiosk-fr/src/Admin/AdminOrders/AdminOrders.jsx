@@ -1,244 +1,184 @@
-import React, { useEffect, useState } from "react";
-import AdminLayout from "../AdminLayout";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css";
+import AdminLayout from "../AdminLayout";
+import { FilterChips, PageHeader, Pagination, StatusBadge, formatDate, formatMoney } from "../components/AdminUI";
+import { Button, Modal } from "../../components/ui";
+import { API_URL, authHeaders } from "../../api/config";
 import "./AdminOrders.css";
-import { API_URL as BASE_API_URL } from "../../api/config";
 
-const API_URL = `${BASE_API_URL}`;
-const PAGE_SIZE = 12;
+const PAGE_SIZE = 10;
+const STATUS_FILTERS = [
+  { value: "All", label: "All" },
+  { value: "Pending", label: "Pending" },
+  { value: "Completed", label: "Completed" },
+];
 
 export default function AdminOrders() {
   const [orders, setOrders] = useState([]);
-  const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState("All");
-  const [currentPage, setCurrentPage] = useState(1);
   const [searchTerm, setSearchTerm] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [confirmOrder, setConfirmOrder] = useState(null);
+  const [completing, setCompleting] = useState(false);
 
-  const token = localStorage.getItem("token");
-
-  const fetchProducts = async () => {
-    try {
-      const res = await fetch(`${API_URL}/admin/products`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (!res.ok) throw new Error("Failed to fetch products");
-      const data = await res.json();
-      return Array.isArray(data) ? data : data?.data ?? [];
-    } catch (err) {
-      console.error(err);
-      toast.error(err.message || "Failed to load products");
-      return [];
-    }
-  };
-
-  const fetchOrders = async () => {
+  const fetchOrders = useCallback(async () => {
     setLoading(true);
     try {
-      const prodList = await fetchProducts();
-      setProducts(prodList);
-
-      const res = await fetch(`${API_URL}/Admin/orders?page=1&pageSize=100`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (!res.ok) throw new Error("Failed to fetch orders");
+      const res = await fetch(`${API_URL}/admin/orders?page=1&pageSize=500`, { headers: authHeaders() });
+      if (!res.ok) throw new Error("Failed to load orders");
       const data = await res.json();
       setOrders(Array.isArray(data) ? data : data?.data ?? []);
     } catch (err) {
       console.error(err);
-      toast.error(err.message || "Failed to load orders");
+      toast.error(err.message);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchOrders();
-  }, []);
+  }, [fetchOrders]);
 
-  const handleStatusChange = async (orderId, newStatus) => {
-    setOrders((prev) =>
-      prev.map((o) => (o.orderId === orderId ? { ...o, status: newStatus } : o))
-    );
+  const completeOrder = async () => {
+    setCompleting(true);
     try {
-      const res = await fetch(`${API_URL}/order/${orderId}`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ status: newStatus }),
+      const res = await fetch(`${API_URL}/admin/orders/${confirmOrder.orderId}/complete`, {
+        method: "POST",
+        headers: authHeaders(),
       });
-      if (!res.ok) throw new Error("Failed to update status");
-      toast.success("Order status updated");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "Could not complete the order");
+      toast.success(`Order #${confirmOrder.orderId} completed and paid`);
+      setConfirmOrder(null);
       fetchOrders();
     } catch (err) {
-      console.error(err);
-      toast.error(err.message || "Status update failed. Reverting back ...");
+      toast.error(err.message);
+    } finally {
+      setCompleting(false);
     }
   };
 
-  const getProductName = (productId) => {
-    const prod = products.find((p) => p.productId === productId);
-    return prod?.name || `Unknown Product (#${productId})`;
-  };
+  const filteredOrders = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    return orders.filter((o) => {
+      if (filterStatus !== "All" && o.status !== filterStatus) return false;
+      if (!term) return true;
+      return (
+        String(o.orderId).includes(term) ||
+        (o.customer || "").toLowerCase().includes(term) ||
+        (o.items || []).some((i) => (i.productName || "").toLowerCase().includes(term))
+      );
+    });
+  }, [orders, filterStatus, searchTerm]);
 
-const filteredOrders = orders
-  .filter((o) => {
-    // Exclude orders with no items or items not in products
-    if (!o.items || o.items.length === 0) return false;
-    const allItemsExist = o.items.every((i) =>
-      products.some((p) => p.productId === i.productId)
-    );
-    if (!allItemsExist) return false;
-
-    // Filter by status
-    if (filterStatus !== "All" && o.status !== filterStatus) return false;
-
-    // Filter by search term
-    if (!searchTerm) return true;
-    const term = searchTerm.toLowerCase();
-
-    if (o.orderId.toString().includes(term)) return true;
-    if ((o.customer || "").toLowerCase().includes(term)) return true;
-    if (
-      o.items.some((i) =>
-        getProductName(i.productId).toLowerCase().includes(term)
-      )
-    )
-      return true;
-
-    return false;
-  });
-
-
-  const totalPages = Math.ceil(filteredOrders.length / PAGE_SIZE);
-  const paginatedOrders = filteredOrders.slice(
-    (currentPage - 1) * PAGE_SIZE,
-    currentPage * PAGE_SIZE
-  );
-
-  const handlePageChange = (page) => {
-    if (page < 1 || page > totalPages) return;
-    setCurrentPage(page);
-  };
+  const totalPages = Math.max(1, Math.ceil(filteredOrders.length / PAGE_SIZE));
+  const paginated = filteredOrders.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   return (
     <AdminLayout>
-      <div className="admin-orders">
-        <header className="dashboard-header">
-          <h1>All Orders</h1>
-          <div className="controls">
-            {/* Filter */}
-            <label className="o-filter">
-              Filter
-              <select
-                value={filterStatus}
-                onChange={(e) => {
-                  setFilterStatus(e.target.value);
-                  setCurrentPage(1);
-                }}
-              >
-                <option value="All">All</option>
-                <option value="Pending">Pending</option>
-                <option value="Completed">Completed</option>
-              </select>
-            </label>
+      <PageHeader
+        title="Orders"
+        subtitle={loading ? "Loading…" : `${filteredOrders.length} of ${orders.length} orders`}
+        actions={<Button variant="secondary" onClick={fetchOrders}>Refresh</Button>}
+      />
 
-            <input
-              type="text"
-              className="o-search-input"
-              placeholder="Search by user, order ID, or product..."
-              value={searchTerm}
-              onChange={(e) => {
-                setSearchTerm(e.target.value);
-                setCurrentPage(1);
-              }}
-            />
-          </div>
-        </header>
+      <div className="adm-toolbar">
+        <input
+          type="search"
+          className="ui-input adm-search"
+          placeholder="Search by customer, order # or product…"
+          aria-label="Search orders"
+          value={searchTerm}
+          onChange={(e) => {
+            setSearchTerm(e.target.value);
+            setCurrentPage(1);
+          }}
+        />
+        <FilterChips
+          options={STATUS_FILTERS}
+          value={filterStatus}
+          onChange={(v) => {
+            setFilterStatus(v);
+            setCurrentPage(1);
+          }}
+          label="Order status"
+        />
+      </div>
 
-        {loading ? (
-          <p>Loading orders...</p>
-        ) : filteredOrders.length === 0 ? (
-          <p>No orders found</p>
-        ) : (
-          <>
-            <table className="orders-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Order ID</th>
-                  <th>User</th>
-                  <th>Products</th>
-                  <th>Total (R)</th>
-                  <th>Status</th>
-                  <th>Date</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
+      <div className="adm-table-wrap">
+        <table className="adm-table">
+          <thead>
+            <tr>
+              <th>Order</th>
+              <th>Customer</th>
+              <th>Items</th>
+              <th className="num">Total</th>
+              <th>Status</th>
+              <th>Payment</th>
+              <th>Date</th>
+              <th className="actions"><span className="visually-hidden">Actions</span></th>
+            </tr>
+          </thead>
           <tbody>
-              {paginatedOrders.map((order, idx) => (
+            {paginated.length === 0 ? (
+              <tr>
+                <td colSpan={8} className="adm-empty">{loading ? "Loading orders…" : "No orders match your filters"}</td>
+              </tr>
+            ) : (
+              paginated.map((order) => (
                 <tr key={order.orderId}>
-                  <td>{(currentPage - 1) * PAGE_SIZE + idx + 1}</td>
-                  <td>{order.orderId}</td>
+                  <td className="strong">#{order.orderId}</td>
                   <td>{order.customer}</td>
                   <td>
-                    {order.items?.length > 0
-                      ? order.items.map((i, index) => (
-                          <div key={index}>
-                            {getProductName(i.productId)} x{i.quantity} @
-                            R{i.priceAtPurchase.toFixed(2)}
-                          </div>
-                        ))
-                      : "No products"}
+                    <ul className="adm-order-items">
+                      {(order.items || []).map((i, idx) => (
+                        <li key={idx}>
+                          {i.productName} <span className="muted">× {i.quantity}</span>
+                        </li>
+                      ))}
+                    </ul>
                   </td>
-                  <td>R {Number(order.totalAmount).toFixed(2)}</td>
-                  <td>{order.status}</td>
-                  <td>{new Date(order.orderDate).toLocaleString()}</td>
-                  <td>
+                  <td className="num strong">{formatMoney(order.totalAmount)}</td>
+                  <td><StatusBadge>{order.status}</StatusBadge></td>
+                  <td><StatusBadge>{order.paymentStatus === "Pending" ? "Unpaid" : order.paymentStatus}</StatusBadge></td>
+                  <td className="nowrap muted">{formatDate(order.orderDate)}</td>
+                  <td className="actions">
                     {order.status !== "Completed" && (
-                      <button
-                        className="btn small"
-                        onClick={() => handleStatusChange(order.orderId, "Completed")}
-                      >
-                        Mark Completed
-                      </button>
+                      <Button size="sm" onClick={() => setConfirmOrder(order)}>
+                        Complete
+                      </Button>
                     )}
                   </td>
                 </tr>
-              ))}
-
-              {/* Placeholder rows to maintain table height */}
-              {paginatedOrders.length < PAGE_SIZE &&
-                Array.from({ length: PAGE_SIZE - paginatedOrders.length }).map((_, idx) => (
-                  <tr key={`placeholder-${idx}`} className="placeholder-row">
-                    {Array.from({ length: 8 }).map((_, col) => (
-                      <td key={col}>&nbsp;</td>
-                    ))}
-                  </tr>
-                ))}
-            </tbody>
-            </table>
-            {totalPages > 1 && (
-              <div className="o-pagination">
-                <button onClick={() => handlePageChange(currentPage - 1)}>Prev</button>
-                {[...Array(totalPages)].map((_, i) => (
-                  <button
-                    key={i}
-                    className={currentPage === i + 1 ? "active" : ""}
-                    onClick={() => handlePageChange(i + 1)}
-                  >
-                    {i + 1}
-                  </button>
-                ))}
-                <button onClick={() => handlePageChange(currentPage + 1)}>Next</button>
-              </div>
+              ))
             )}
-          </>
-        )}
+          </tbody>
+        </table>
       </div>
+
+      <Pagination page={currentPage} totalPages={totalPages} onChange={setCurrentPage} />
+
+      <Modal
+        open={Boolean(confirmOrder)}
+        onClose={() => setConfirmOrder(null)}
+        title={`Complete order #${confirmOrder?.orderId ?? ""}?`}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setConfirmOrder(null)}>Cancel</Button>
+            <Button loading={completing} onClick={completeOrder}>Charge &amp; complete</Button>
+          </>
+        }
+      >
+        {confirmOrder && (
+          <p>
+            <strong>{formatMoney(confirmOrder.totalAmount)}</strong> will be charged to{" "}
+            <strong>{confirmOrder.customer}</strong>'s wallet and the order marked as completed.
+          </p>
+        )}
+      </Modal>
     </AdminLayout>
   );
 }

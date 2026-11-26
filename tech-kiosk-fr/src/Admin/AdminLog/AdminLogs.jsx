@@ -1,149 +1,135 @@
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { toast } from "react-toastify";
 import AdminLayout from "../AdminLayout";
-import "./AdminLogs.css";
-import { API_URL as BASE_API_URL } from "../../api/config";
+import { FilterChips, PageHeader, Pagination, StatusBadge, formatDate, formatMoney } from "../components/AdminUI";
+import { Button } from "../../components/ui";
+import { API_URL, authHeaders } from "../../api/config";
 
-const API_URL = `${BASE_API_URL}/admin/transactions?page=1&pageSize=100`;
+const PAGE_SIZE = 15;
+
+// Transaction types written by the API: "credit" (shopper top-up), "TopUp" (admin top-up), "Checkout" (purchase)
+const TYPE_INFO = {
+  credit: { label: "Wallet top-up", group: "topup", tone: "success" },
+  deposit: { label: "Wallet top-up", group: "topup", tone: "success" },
+  topup: { label: "Admin top-up", group: "topup", tone: "info" },
+  admin_topup: { label: "Admin top-up", group: "topup", tone: "info" },
+  checkout: { label: "Purchase", group: "purchase", tone: "warning" },
+  purchase: { label: "Purchase", group: "purchase", tone: "warning" },
+};
+const typeInfo = (type) => TYPE_INFO[String(type).toLowerCase()] || { label: type, group: "other", tone: "neutral" };
+
+const FILTERS = [
+  { value: "all", label: "All" },
+  { value: "topup", label: "Top-ups" },
+  { value: "purchase", label: "Purchases" },
+];
 
 export default function AdminLogs() {
-  const [filter, setFilter] = useState("all");
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 15;
-  const token = localStorage.getItem("token");
+  const [filter, setFilter] = useState("all");
   const [searchTerm, setSearchTerm] = useState("");
-  const fetchTransactions = async () => {
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const fetchTransactions = useCallback(async () => {
+    setLoading(true);
     try {
-      setLoading(true);
-      const res = await fetch(API_URL, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) throw new Error("Failed to fetch transactions");
+      const res = await fetch(`${API_URL}/admin/transactions?page=1&pageSize=500`, { headers: authHeaders() });
+      if (!res.ok) throw new Error("Failed to load transactions");
       const data = await res.json();
-      const sorted = (data.data || []).sort(
-        (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
-      );
-      setTransactions(sorted);
-      setLoading(false);
+      setTransactions((data.data || []).slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)));
     } catch (err) {
       console.error(err);
-      alert(err.message);
+      toast.error(err.message);
+    } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchTransactions();
-  }, []);
+  }, [fetchTransactions]);
 
-const filtered = transactions.filter((t) => {
+  const filtered = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    return transactions.filter((t) => {
+      if (filter !== "all" && typeInfo(t.type).group !== filter) return false;
+      return !term || (t.accountOwner || "").toLowerCase().includes(term) || (t.description || "").toLowerCase().includes(term);
+    });
+  }, [transactions, filter, searchTerm]);
 
-  let matchesFilter;
-  switch (filter) {
-    case "credit":
-      matchesFilter = t.type.toLowerCase() === "deposit";
-      break;
-    case "topup":
-      matchesFilter = t.type.toLowerCase() === "topup";
-      break;
-    case "checkout":
-      matchesFilter = t.type.toLowerCase() === "checkout" || t.type.toLowerCase() === "purchase";
-      break;
-    case "admin_topup":
-      matchesFilter = t.type.toLowerCase() === "admin_topup";
-      break;
-    default:
-      matchesFilter = true;
-  }
-
-  const matchesSearch = t.accountOwner?.toLowerCase().includes(searchTerm.toLowerCase());
-
-  return matchesFilter && (!searchTerm || matchesSearch);
-});
-
-  // --- PAGINATION LOGIC ---
-  const totalPages = Math.ceil(filtered.length / itemsPerPage);
-  const startIndex = (currentPage - 1) * itemsPerPage;
-  const currentTransactions = filtered.slice(startIndex, startIndex + itemsPerPage);
-
-  const handlePageChange = (page) => {
-    if (page < 1 || page > totalPages) return;
-    setCurrentPage(page);
-  };
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const page = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   return (
     <AdminLayout>
-      <h1>Transaction Logs</h1>
-
-    <div className="search-bar">
-      <input
-        type="text"
-        placeholder="Search by user..."
-        value={searchTerm}
-        onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
+      <PageHeader
+        title="Transaction log"
+        subtitle="Every wallet top-up and purchase, newest first."
+        actions={<Button variant="secondary" onClick={fetchTransactions}>Refresh</Button>}
       />
-    </div>
 
-
-      <div className="filter-buttons">
-        <button onClick={() => { setFilter("all"); setCurrentPage(1); }} className={filter === "all" ? "active" : ""}>
-          All
-        </button>
-        <button onClick={() => { setFilter("topup"); setCurrentPage(1); }} className={filter === "topup" ? "active" : ""}>
-          Top-Up
-        </button>
-        <button onClick={() => { setFilter("checkout"); setCurrentPage(1); }} className={filter === "checkout" ? "active" : ""}>
-          Checkout
-        </button>
-        <button onClick={() => { setFilter("Admin_topup"); setCurrentPage(1); }} className={filter === "admin_topup" ? "active" : ""}>
-          Admin Top-Up
-        </button>
+      <div className="adm-toolbar">
+        <input
+          type="search"
+          className="ui-input adm-search"
+          placeholder="Search by customer or description…"
+          aria-label="Search transactions"
+          value={searchTerm}
+          onChange={(e) => {
+            setSearchTerm(e.target.value);
+            setCurrentPage(1);
+          }}
+        />
+        <FilterChips
+          options={FILTERS}
+          value={filter}
+          onChange={(v) => {
+            setFilter(v);
+            setCurrentPage(1);
+          }}
+          label="Transaction type"
+        />
       </div>
 
-      {loading ? (
-        <p>Loading transactions...</p>
-      ) : currentTransactions.length === 0 ? (
-        <p>No transactions found.</p>
-      ) : (
-        <>
-          <div className="logs-list">
-            {currentTransactions.map((t) => (
-              <div className="log-item" key={t.transactionId}>
-                <p><strong>Type:</strong> {t.type}</p>
-                <p>
-                  <strong>Amount:</strong>{" "}
-                  <span className={t.totalAmount < 0 ? "neg-amount" : "pos-amount"}>
-                    R {t.totalAmount.toFixed(2)}
-                  </span>
-                </p>
-                <p><strong>Date:</strong> {new Date(t.createdAt).toLocaleString()}</p>
-                {t.accountOwner && <p><strong>User:</strong> {t.accountOwner}</p>}
-                {t.description && <p><strong>Description:</strong> {t.description}</p>}
-              </div>
-            ))}
-          </div>
+      <div className="adm-table-wrap">
+        <table className="adm-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Customer</th>
+              <th>Type</th>
+              <th>Description</th>
+              <th className="num">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {page.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="adm-empty">{loading ? "Loading transactions…" : "No transactions found"}</td>
+              </tr>
+            ) : (
+              page.map((t) => {
+                const info = typeInfo(t.type);
+                const isDebit = info.group === "purchase";
+                return (
+                  <tr key={t.transactionId}>
+                    <td className="nowrap muted">{formatDate(t.createdAt)}</td>
+                    <td>{t.accountOwner || "—"}</td>
+                    <td><StatusBadge tone={info.tone}>{info.label}</StatusBadge></td>
+                    <td className="muted">{t.description || "—"}</td>
+                    <td className="num strong">
+                      {isDebit ? "−" : "+"} {formatMoney(Math.abs(t.totalAmount))}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
 
-          {/* Pagination Controls */}
-          <div className="pagination">
-            <button onClick={() => handlePageChange(currentPage - 1)} disabled={currentPage === 1}>
-              &laquo; Prev
-            </button>
-            {[...Array(totalPages)].map((_, idx) => (
-              <button
-                key={idx + 1}
-                className={currentPage === idx + 1 ? "active" : ""}
-                onClick={() => handlePageChange(idx + 1)}
-              >
-                {idx + 1}
-              </button>
-            ))}
-            <button onClick={() => handlePageChange(currentPage + 1)} disabled={currentPage === totalPages}>
-              Next &raquo;
-            </button>
-          </div>
-        </>
-      )}
+      <Pagination page={currentPage} totalPages={totalPages} onChange={setCurrentPage} />
     </AdminLayout>
   );
 }

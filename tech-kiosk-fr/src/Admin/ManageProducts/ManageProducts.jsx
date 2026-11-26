@@ -1,118 +1,135 @@
-import React, { useEffect, useState, useRef } from "react";
-import AdminLayout from "../AdminLayout";
-import "./ManageProducts.css";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css";
+import { FiAlertTriangle, FiBox, FiPlus, FiSlash } from "react-icons/fi";
+import AdminLayout from "../AdminLayout";
+import { FilterChips, PageHeader, Pagination, StatCard, StatusBadge, formatMoney } from "../components/AdminUI";
 import DeleteConfirmPopup from "../../components/DeleteConfirmPopup";
 import { Button, Modal } from "../../components/ui";
-import { API_URL as BASE_API_URL } from "../../api/config";
+import { API_URL, authHeaders } from "../../api/config";
+import "./ManageProducts.css";
 
-const API_URL = `${BASE_API_URL}`;
+const PAGE_SIZE = 8;
+const LOW_STOCK = 5;
+const CATEGORIES = [
+  { value: "Accessories", label: "Accessories" },
+  { value: "Earbuds", label: "Earbuds" },
+  { value: "Headsets", label: "Headsets" },
+  { value: "Robots", label: "Robots" },
+  { value: "VR", label: "Virtual Reality" },
+];
+const EMPTY_FORM = { name: "", description: "", price: "", category: "", quantity: 0, supplierId: "", file: null };
+const PLACEHOLDER_IMG =
+  "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='44' height='44'><rect width='44' height='44' fill='%23cfd8dc'/></svg>";
 
 export default function ManageProducts() {
-  const [stats, setStats] = useState({ totalProducts: 0, lowStock: 0 });
   const [products, setProducts] = useState([]);
-  const [filteredProducts, setFilteredProducts] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [errors, setErrors] = useState({});
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("all");
+  const [lowStockOnly, setLowStockOnly] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
+
   const [showModal, setShowModal] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editingId, setEditingId] = useState(null);
-  const [form, setForm] = useState({
-    name: "",
-    description: "",
-    price: "",
-    category: "",
-    quantity: 0,
-    supplierId: 1,
-    file: null,
-  });
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [errors, setErrors] = useState({});
   const [imagePreview, setImagePreview] = useState(null);
+  const [saving, setSaving] = useState(false);
   const fileRef = useRef(null);
-  const token = localStorage.getItem("token");
 
-  const [popup, setPopup] = useState({ show: false, productId: null, productName: "", onConfirm: null });
-  const [filterLowStock, setFilterLowStock] = useState(false);
-  const PAGE_SIZE = 8;
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
-     // Fetch products from backend
-      const fetchDashboardData = async () => {
-        setLoading(true);
-        try {
-          const res = await fetch(`${API_URL}/product`, {
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-          });
-          if (!res.ok) throw new Error("Failed to fetch products");
+  /* ---------------- DATA ---------------- */
+  const fetchProducts = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/product`, { headers: authHeaders() });
+      if (!res.ok) throw new Error("Failed to load products");
+      const data = await res.json();
+      const list = Array.isArray(data) ? data : data?.data ?? [];
+      setProducts(list.slice().sort((a, b) => a.productId - b.productId));
+    } catch (err) {
+      console.error(err);
+      toast.error(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-          const data = await res.json();
-          const productList = Array.isArray(data) ? data : data?.data ?? [];
-
-          // ⚡ IMPORTANT: don't override isAvailable — use exactly what backend returns
-          const sortedProducts = productList.sort(
-            (a, b) => (a.productId ?? a.id ?? 0) - (b.productId ?? b.id ?? 0)
-          );
-
-          setProducts(sortedProducts);
-          setFilteredProducts(filterLowStock ? sortedProducts.filter(p => Number(p.quantity) <= 5) : sortedProducts);
-
-          // Update stats
-          const lowStockCount = sortedProducts.filter(p => Number(p.quantity) <= 5).length;
-          setStats({ totalProducts: sortedProducts.length, lowStock: lowStockCount });
-
-        } catch (err) {
-          console.error(err);
-          toast.error(err.message || "Failed to fetch products");
-        } finally {
-          setLoading(false);
-        }
-      };
-
-
+  const fetchSuppliers = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_URL}/supplier`, { headers: authHeaders() });
+      if (res.ok) setSuppliers(await res.json());
+    } catch (err) {
+      console.error("Failed to load suppliers", err);
+    }
+  }, []);
 
   useEffect(() => {
-    fetchDashboardData();
-  }, [filterLowStock]);
+    fetchProducts();
+    fetchSuppliers();
+  }, [fetchProducts, fetchSuppliers]);
 
-  const toggleLowStockFilter = () => setFilterLowStock((prev) => !prev);
+  const supplierName = (p) =>
+    p.supplierName || suppliers.find((s) => s.supplierId === p.supplierId)?.name || (p.supplierId ? `#${p.supplierId}` : "—");
 
+  const lowStockCount = products.filter((p) => Number(p.quantity) <= LOW_STOCK).length;
+  const unavailableCount = products.filter((p) => !p.isAvailable).length;
+
+  const filtered = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return products.filter((p) => {
+      if (lowStockOnly && Number(p.quantity) > LOW_STOCK) return false;
+      if (category !== "all" && p.category !== category) return false;
+      return !term || p.name.toLowerCase().includes(term) || (p.description || "").toLowerCase().includes(term);
+    });
+  }, [products, search, category, lowStockOnly]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const pageProducts = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const resetPage = () => setCurrentPage(1);
+
+  /* ---------------- FORM ---------------- */
   const validateForm = () => {
-    const newErrors = {};
-    if (!form.name.trim()) newErrors.name = "Product name is required";
-    if (!form.description.trim()) newErrors.description = "Description is required";
-    if (!form.price) newErrors.price = "Price is required";
-    else if (form.price <= 0) newErrors.price = "Price must be greater than 0";
-    if (!form.quantity && form.quantity !== 0) newErrors.quantity = "Quantity is required";
-    else if (form.quantity < 0) newErrors.quantity = "Quantity cannot be negative";
-    if (!form.category || form.category === "") newErrors.category = "Please select a category";
-    if (!form.supplierId) newErrors.supplierId = "Please select a supplier";
-    if (!isEditing && !fileRef.current?.files?.length) newErrors.image = "Product image is required";
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+    const e = {};
+    if (!form.name.trim()) e.name = "Product name is required";
+    if (!form.description.trim()) e.description = "Description is required";
+    if (!form.price) e.price = "Price is required";
+    else if (Number(form.price) <= 0) e.price = "Price must be greater than 0";
+    if (form.quantity === "" || form.quantity === null) e.quantity = "Quantity is required";
+    else if (Number(form.quantity) < 0) e.quantity = "Quantity cannot be negative";
+    if (!form.category) e.category = "Please select a category";
+    if (!form.supplierId) e.supplierId = "Please select a supplier";
+    if (!isEditing && !fileRef.current?.files?.length) e.image = "Product image is required";
+    setErrors(e);
+    return Object.keys(e).length === 0;
   };
 
   const openAdd = () => {
     setIsEditing(false);
     setEditingId(null);
-    setForm({ name: "", description: "", price: "", category: "", quantity: 0, supplierId: 1, file: null });
+    setForm({ ...EMPTY_FORM, supplierId: suppliers[0]?.supplierId ?? "" });
+    setErrors({});
     setImagePreview(null);
     setShowModal(true);
   };
 
   const openEdit = (p) => {
     setIsEditing(true);
-    setEditingId(p.productId ?? p.id);
+    setEditingId(p.productId);
     setForm({
       name: p.name || "",
       description: p.description || "",
       price: p.price ?? "",
       category: p.category || "",
       quantity: p.quantity ?? 0,
-      supplierId: p.supplierId ?? 1,
+      supplierId: p.supplierId ?? "",
       file: null,
     });
-    setImagePreview(p.imageUrl || p.image || null);
+    setErrors({});
+    setImagePreview(p.imageUrl || null);
     setShowModal(true);
   };
 
@@ -130,67 +147,43 @@ export default function ManageProducts() {
     reader.readAsDataURL(file);
   };
 
+  const buildFormData = () => {
+    const fd = new FormData();
+    fd.append("Name", form.name.trim());
+    fd.append("Description", form.description || "");
+    fd.append("Price", Number(form.price));
+    fd.append("Category", form.category);
+    fd.append("Quantity", Number(form.quantity));
+    fd.append("SupplierId", Number(form.supplierId));
+    if (form.file) fd.append("File", form.file);
+    return fd;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!validateForm()) return;
 
+    setSaving(true);
     try {
       let res;
-      if (isEditing && editingId) {
-        // Editing
-        if (form.file) {
-          const fd = new FormData();
-          fd.append("Name", form.name.trim());
-          fd.append("Description", form.description || "");
-          fd.append("Price", Number(form.price));
-          fd.append("Category", form.category);
-          fd.append("Quantity", Number(form.quantity));
-          fd.append("SupplierId", Number(form.supplierId));
-          if (form.file) {
-            fd.append("File", form.file);
-          }
-
-          res = await fetch(`${API_URL}/product/${editingId}`, {
-            method: "PUT",
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-            body: fd,
-          });
-        } else {
-          const payload = {
-            Name: form.name.trim(),
-            Description: form.description || "",
-            Price: Number(form.price),
-            Category: form.category,
-            Quantity: Number(form.quantity),
-            SupplierId: Number(form.supplierId),
-            ImageUrl: imagePreview,
-          };
-          res = await fetch(`${API_URL}/product/${editingId}`, {
-            method: "PUT",
-            headers: {
-              "Content-Type": "application/json",
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
-            body: JSON.stringify(payload),
-          });
-        }
+      if (isEditing) {
+        res = form.file
+          ? await fetch(`${API_URL}/product/${editingId}`, { method: "PUT", headers: authHeaders(), body: buildFormData() })
+          : await fetch(`${API_URL}/product/${editingId}`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json", ...authHeaders() },
+              body: JSON.stringify({
+                Name: form.name.trim(),
+                Description: form.description || "",
+                Price: Number(form.price),
+                Category: form.category,
+                Quantity: Number(form.quantity),
+                SupplierId: Number(form.supplierId),
+                ImageUrl: imagePreview,
+              }),
+            });
       } else {
-        // Adding new product
-        if (!form.file) return toast.error("Please select a product image");
-        const fd = new FormData();
-        fd.append("Name", form.name.trim());
-        fd.append("Description", form.description || "");
-        fd.append("Price", Number(form.price));
-        fd.append("Category", form.category);
-        fd.append("Quantity", Number(form.quantity));
-        fd.append("SupplierId", Number(form.supplierId));
-        fd.append("File", form.file);
-
-        res = await fetch(`${API_URL}/product`, {
-          method: "POST",
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-          body: fd,
-        });
+        res = await fetch(`${API_URL}/product`, { method: "POST", headers: authHeaders(), body: buildFormData() });
       }
 
       if (!res.ok) {
@@ -198,292 +191,253 @@ export default function ManageProducts() {
         throw new Error(data?.message || "Failed to save product");
       }
 
-      toast.success(isEditing ? "Product updated successfully" : "Product added successfully");
+      toast.success(isEditing ? "Product updated" : "Product added");
       setShowModal(false);
-      setForm({ name: "", description: "", price: "", category: "", quantity: 0, supplierId: 1, file: null });
-      setImagePreview(null);
-      fetchDashboardData();
+      fetchProducts();
     } catch (err) {
       console.error(err);
       toast.error(err.message || "Save failed");
+    } finally {
+      setSaving(false);
     }
   };
 
-  const requestDelete = (productId, productName) => {
-    if (!productId) return toast.error("Invalid product");
-    setPopup({
-      show: true,
-      productId,
-      productName,
-      onConfirm: () => handleConfirmDelete(productId, productName),
-    });
+  /* ---------------- ACTIONS ---------------- */
+  const toggleAvailability = async (p) => {
+    try {
+      const res = await fetch(`${API_URL}/product/${p.productId}/availability`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ isAvailable: !p.isAvailable }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data?.message || "Failed to update availability");
+      }
+      toast.success(`${p.name} is now ${p.isAvailable ? "hidden from" : "visible in"} the shop`);
+      setProducts((prev) => prev.map((x) => (x.productId === p.productId ? { ...x, isAvailable: !p.isAvailable } : x)));
+    } catch (err) {
+      console.error(err);
+      toast.error(err.message);
+    }
   };
 
-     const toggleAvailability = async (productId, currentStatus) => {
-        try {
-          const res = await fetch(`${API_URL}/product/${productId}/availability`, {
-            method: "PATCH",
-            headers: {
-              "Content-Type": "application/json",
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
-            body: JSON.stringify({ isAvailable: !currentStatus }),
-          });
-
-          if (!res.ok) {
-            const data = await res.json().catch(() => ({}));
-            throw new Error(data?.message || "Failed to update availability");
-          }
-
-          toast.success(!currentStatus ? "Product enabled" : "Product disabled");
-
-          // Update local state without defaulting
-          setProducts(prev =>
-            prev.map(p => (p.productId ?? p.id) === productId ? { ...p, isAvailable: !currentStatus } : p)
-          );
-          setFilteredProducts(prev =>
-            prev.map(p => (p.productId ?? p.id) === productId ? { ...p, isAvailable: !currentStatus } : p)
-          );
-
-        } catch (err) {
-          console.error(err);
-          toast.error(err.message || "Update failed");
-        }
-      };
-
-
-
-  const handleConfirmDelete = async (productId, productName) => {
+  const confirmDelete = async () => {
+    const p = deleteTarget;
     try {
-      const res = await fetch(`${API_URL}/product/${productId}`, {
-        method: "DELETE",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
+      const res = await fetch(`${API_URL}/product/${p.productId}`, { method: "DELETE", headers: authHeaders() });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         throw new Error(data?.message || "Delete failed");
       }
-      toast.success(`Product "${productName}" deleted successfully`);
-      setPopup({ show: false, productId: null, productName: "", onConfirm: null });
-      fetchDashboardData();
+      toast.success(`"${p.name}" deleted`);
+      setDeleteTarget(null);
+      fetchProducts();
     } catch (err) {
       console.error(err);
-      toast.error(err.message || "Delete failed");
+      toast.error(err.message);
     }
   };
 
-  const totalPages = Math.ceil(filteredProducts.length / PAGE_SIZE);
-  const paginatedProducts = filteredProducts.slice(
-    (currentPage - 1) * PAGE_SIZE,
-    currentPage * PAGE_SIZE
-  );
-
-  const paddedProducts = [...paginatedProducts];
-  while (paddedProducts.length < PAGE_SIZE) {
-  paddedProducts.push(null);
-  }
-
-  const handlePageChange = (page) => {
-    if (page < 1 || page > totalPages) return;
-    setCurrentPage(page);
+  const stockBadge = (p) => {
+    const q = Number(p.quantity) || 0;
+    if (q === 0) return <StatusBadge tone="danger">Out of stock</StatusBadge>;
+    if (q <= LOW_STOCK) return <StatusBadge tone="warning">Low · {q}</StatusBadge>;
+    return <span className="strong">{q}</span>;
   };
 
   return (
     <AdminLayout>
-      <div className="admin-dashboard">
-        <header className="dashboard-header">
-          <h1>Manage Products</h1>
-          <div className="header-actions">
-            <button className="btn primary" onClick={openAdd}>+ Add Product</button>
-            <button className="btn" onClick={fetchDashboardData}>Refresh</button>
-          </div>
-        </header>
+      <PageHeader
+        title="Products"
+        subtitle="Manage the catalogue, stock levels and what customers can see."
+        actions={
+          <>
+            <Button variant="secondary" onClick={fetchProducts}>Refresh</Button>
+            <Button onClick={openAdd}><FiPlus aria-hidden="true" /> Add product</Button>
+          </>
+        }
+      />
 
-        <section className="stats-grid">
-          <div className="stat-card">
-            <div className="stat-num">{loading ? "—" : stats.totalProducts}</div>
-            <div className="stat-label">Total Products</div>
-          </div>
-          <div className={`stat-card clickable ${filterLowStock ? "active" : ""}`} onClick={toggleLowStockFilter}>
-            <div className="stat-num">{loading ? "—" : stats.lowStock}</div>
-            <div className="stat-label">Low Stock (≤5)</div>
-          </div>
-        </section>
+      <section className="adm-stats" aria-label="Catalogue figures">
+        <StatCard icon={<FiBox />} label="Products" value={loading ? "—" : products.length} />
+        <StatCard
+          icon={<FiAlertTriangle />}
+          label={lowStockOnly ? `Low stock (≤ ${LOW_STOCK}) · showing only these` : `Low stock (≤ ${LOW_STOCK}) · click to filter`}
+          value={loading ? "—" : lowStockCount}
+          tone={lowStockCount > 0 ? "warning" : undefined}
+          active={lowStockOnly}
+          onClick={() => {
+            setLowStockOnly((v) => !v);
+            resetPage();
+          }}
+        />
+        <StatCard icon={<FiSlash />} label="Hidden from shop" value={loading ? "—" : unavailableCount} />
+      </section>
 
-        <section className="product-table-section">
-          <table className="product-table">
-            <thead>
-              <tr>
-                <th>Id</th>
-                <th>Image</th>
-                <th>Name</th>
-                <th>Category</th>
-                <th>Price</th>
-                <th>Quantity</th>
-                <th>Supplier</th>
-                <th>Status</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-                {paddedProducts.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} className="empty">No products found</td>
-                  </tr>
-                ) : (
-                  paddedProducts.map((p, idx) =>
-                    p ? (
-                      <tr
-                        key={p.productId ?? p.id}
-                        className={p.quantity === 0 ? "row-disabled" : ""}
-                      >
-                        <td>{(currentPage - 1) * PAGE_SIZE + idx + 1}</td>
-                        <td>
-                          <img
-                            src={p.imageUrl || "/placeholder.png"}
-                            alt={p.name}
-                            className={p.quantity === 0 ? "img-disabled" : ""}
-                          />
-                        </td>
-                        <td>{p.name}</td>
-                        <td>{p.category}</td>
-                        <td>R {Number(p.price).toFixed(2)}</td>
-                        <td>{p.quantity ?? 0}</td>
-                        <td>{p.supplierId}</td>
-                        <td>
-                          <span className={p.isAvailable ? "status active" : "status inactive"}>
-                            {p.isAvailable ? "Available" : "Unavailable"}
-                          </span>
-                        </td>
-                        <td>
-                          <button className="btn small" onClick={() => openEdit(p)}>Edit</button>
-                          <button
-                            className={`btn small ${p.isAvailable ? "warning" : "success"}`}
-                            onClick={() => toggleAvailability(p.productId ?? p.id, p.isAvailable)}
-                          >
-                            {p.isAvailable ? "Disable" : "Enable"}
-                          </button>
-                          <button
-                            className="btn danger small"
-                            onClick={() => requestDelete(p.productId ?? p.id, p.name)}
-                          >
-                            Delete
-                          </button>
-                        </td>
-                      </tr>
-                    ) : (
-                      <tr key={`empty-${idx}`} className="empty-row">
-                        <td colSpan={9}>&nbsp;</td>
-                      </tr>
-                    )
-                  )
-                )}
-              </tbody>
-          </table>
-        </section>
-
-        {totalPages > 1 && (
-          <div className="p-pagination">
-            <button onClick={() => handlePageChange(currentPage - 1)}>Prev</button>
-            {[...Array(totalPages)].map((_, i) => (
-              <button
-                key={i}
-                className={currentPage === i + 1 ? "active" : ""}
-                onClick={() => handlePageChange(i + 1)}
-              >
-                {i + 1}
-
-              </button>
-            ))}
-            <button onClick={() => handlePageChange(currentPage + 1)}>Next</button>
-          </div>
-        )}
-
-        <Modal
-          open={showModal}
-          onClose={() => setShowModal(false)}
-          title={isEditing ? "Edit product" : "Add product"}
-          size="lg"
-          closeOnOverlay={false}
-          footer={
-            <>
-              <Button variant="secondary" onClick={() => setShowModal(false)}>Cancel</Button>
-              <Button type="submit" form="product-form">{isEditing ? "Update product" : "Add product"}</Button>
-            </>
-          }
-        >
-          <form id="product-form" className="product-form" onSubmit={handleSubmit}>
-                <label>
-                  Name
-                  <input name="name" value={form.name} onChange={handleFormChange} />
-                  {errors.name && <span className="error">{errors.name}</span>}
-                </label>
-
-                <label>
-                  Description
-                  <textarea name="description" value={form.description} onChange={handleFormChange} />
-                  {errors.description && <span className="error">{errors.description}</span>}
-                </label>
-
-                <label>
-                  Price
-                  <input name="price" type="number" step="0.01" value={form.price} onChange={handleFormChange} />
-                  {errors.price && <span className="error">{errors.price}</span>}
-                </label>
-
-                <label>
-                  Quantity
-                  <input name="quantity" type="number" value={form.quantity} onChange={handleFormChange} />
-                  {errors.quantity && <span className="error">{errors.quantity}</span>}
-                </label>
-
-                <label>
-                  Category
-                  <select className="c-form-select" name="category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
-                    <option value="">Select Category</option>
-                    <option value="Accessories">Accessories</option>
-                    <option value="VR">Virtual Reality</option>
-                    <option value="Robots">Robots</option>
-                    <option value="Headsets">Headsets</option>
-                    <option value="Earbuds">Earbuds</option>
-                  </select>
-                  {errors.category && <span className="error">{errors.category}</span>}
-                </label>
-
-                <label>
-                  Supplier
-                  <select className="c-form-select" name="supplierId" value={form.supplierId} onChange={(e) => setForm({ ...form, supplierId: Number(e.target.value) })}>
-                    <option value={1}>Becy</option>
-                    <option value={2}>Stacy</option>
-                    <option value={3}>Garfield</option>
-                    <option value={4}>Marie</option>
-                    <option value={5}>Ebuka</option>
-                  </select>
-                  {errors.supplierId && <span className="error">{errors.supplierId}</span>}
-                </label>
-
-                <label>
-                  Product Image
-                  <input ref={fileRef} type="file" accept="image/*" onChange={handleFileSelect} />
-                  {errors.image && <span className="error">{errors.image}</span>}
-                </label>
-
-                {imagePreview && (
-                  <div className="preview-wrap">
-                    <img src={imagePreview} alt="preview" />
-                  </div>
-                )}
-
-          </form>
-        </Modal>
-
-        <DeleteConfirmPopup
-          show={popup.show}
-          message={`Are you sure you want to delete "${popup.productName}"?`}
-          onDelete={popup.onConfirm}
-          onCancel={() => setPopup({ show: false, productId: null, productName: "", onConfirm: null })}
+      <div className="adm-toolbar">
+        <input
+          type="search"
+          className="ui-input adm-search"
+          placeholder="Search products…"
+          aria-label="Search products"
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            resetPage();
+          }}
+        />
+        <FilterChips
+          options={[{ value: "all", label: "All" }, ...CATEGORIES]}
+          value={category}
+          onChange={(v) => {
+            setCategory(v);
+            resetPage();
+          }}
+          label="Category"
         />
       </div>
+
+      <div className="adm-table-wrap">
+        <table className="adm-table">
+          <thead>
+            <tr>
+              <th>Product</th>
+              <th className="num">Price</th>
+              <th>Stock</th>
+              <th>Supplier</th>
+              <th>Status</th>
+              <th className="actions"><span className="visually-hidden">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {pageProducts.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="adm-empty">{loading ? "Loading products…" : "No products match your filters"}</td>
+              </tr>
+            ) : (
+              pageProducts.map((p) => (
+                <tr key={p.productId} className={p.isAvailable ? "" : "is-dimmed"}>
+                  <td>
+                    <span className="product-cell">
+                      <img
+                        className="adm-thumb"
+                        src={p.imageUrl || PLACEHOLDER_IMG}
+                        alt=""
+                        onError={(e) => {
+                          e.currentTarget.src = PLACEHOLDER_IMG;
+                        }}
+                      />
+                      <span>
+                        <span className="strong">{p.name}</span>
+                        <span className="adm-sub">{p.category}</span>
+                      </span>
+                    </span>
+                  </td>
+                  <td className="num">{formatMoney(p.price)}</td>
+                  <td>{stockBadge(p)}</td>
+                  <td className="muted">{supplierName(p)}</td>
+                  <td><StatusBadge tone={p.isAvailable ? "success" : "neutral"}>{p.isAvailable ? "Visible" : "Hidden"}</StatusBadge></td>
+                  <td className="actions">
+                    <Button size="sm" variant="secondary" onClick={() => openEdit(p)}>Edit</Button>
+                    <Button size="sm" variant="ghost" onClick={() => toggleAvailability(p)}>
+                      {p.isAvailable ? "Hide" : "Show"}
+                    </Button>
+                    <Button size="sm" variant="ghost" className="btn-danger-text" onClick={() => setDeleteTarget(p)}>
+                      Delete
+                    </Button>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <Pagination page={currentPage} totalPages={totalPages} onChange={setCurrentPage} />
+
+      <Modal
+        open={showModal}
+        onClose={() => setShowModal(false)}
+        title={isEditing ? "Edit product" : "Add product"}
+        size="lg"
+        closeOnOverlay={false}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setShowModal(false)}>Cancel</Button>
+            <Button type="submit" form="product-form" loading={saving}>
+              {isEditing ? "Save changes" : "Add product"}
+            </Button>
+          </>
+        }
+      >
+        <form id="product-form" className="product-form" onSubmit={handleSubmit} noValidate>
+          <label className="form-field">
+            Name
+            <input name="name" value={form.name} onChange={handleFormChange} />
+            {errors.name && <span className="form-error">{errors.name}</span>}
+          </label>
+
+          <label className="form-field product-form__wide">
+            Description
+            <textarea name="description" value={form.description} onChange={handleFormChange} rows={3} />
+            {errors.description && <span className="form-error">{errors.description}</span>}
+          </label>
+
+          <label className="form-field">
+            Price (R)
+            <input name="price" type="number" step="0.01" min="0" value={form.price} onChange={handleFormChange} />
+            {errors.price && <span className="form-error">{errors.price}</span>}
+          </label>
+
+          <label className="form-field">
+            Quantity in stock
+            <input name="quantity" type="number" min="0" value={form.quantity} onChange={handleFormChange} />
+            {errors.quantity && <span className="form-error">{errors.quantity}</span>}
+          </label>
+
+          <label className="form-field">
+            Category
+            <select name="category" value={form.category} onChange={handleFormChange}>
+              <option value="">Select a category</option>
+              {CATEGORIES.map((c) => (
+                <option key={c.value} value={c.value}>{c.label}</option>
+              ))}
+            </select>
+            {errors.category && <span className="form-error">{errors.category}</span>}
+          </label>
+
+          <label className="form-field">
+            Supplier
+            <select name="supplierId" value={form.supplierId} onChange={handleFormChange}>
+              <option value="">Select a supplier</option>
+              {suppliers.map((s) => (
+                <option key={s.supplierId} value={s.supplierId}>{s.name}</option>
+              ))}
+            </select>
+            {errors.supplierId && <span className="form-error">{errors.supplierId}</span>}
+          </label>
+
+          <label className="form-field product-form__wide">
+            Product image {isEditing && <span className="muted-text">(leave empty to keep the current one)</span>}
+            <input ref={fileRef} type="file" accept="image/*" onChange={handleFileSelect} />
+            {errors.image && <span className="form-error">{errors.image}</span>}
+          </label>
+
+          {imagePreview && (
+            <div className="preview-wrap product-form__wide">
+              <img src={imagePreview} alt="Selected product" />
+            </div>
+          )}
+        </form>
+      </Modal>
+
+      <DeleteConfirmPopup
+        show={Boolean(deleteTarget)}
+        message={`"${deleteTarget?.name}" will be permanently removed from the catalogue.`}
+        onDelete={confirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </AdminLayout>
   );
 }

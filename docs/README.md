@@ -2,7 +2,7 @@
 
 ## 📌 Project Overview
 
-This project is a **full-stack TechShack Self-Service kiosk application** designed to streamline customer interactions in a retail or service environment.
+This project is a **full-stack self-service kiosk application** designed to streamline customer interactions in a retail or service environment.
 The system allows users to browse products, place orders, and process payments, while administrators manage products, users, and orders efficiently.
 
 **Key Components:**

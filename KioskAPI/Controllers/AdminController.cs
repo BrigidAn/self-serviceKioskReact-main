@@ -56,6 +56,7 @@ namespace KioskAPI.Controllers
       if (!string.IsNullOrEmpty(search))
       {
         query = query.Where(u =>
+            u.Name.Contains(search) ||
             u.UserName.Contains(search) ||
             u.Email.Contains(search));
         this._logger.LogInformation("Filtering users by search term: {Search}", search);
@@ -80,7 +81,7 @@ namespace KioskAPI.Controllers
         userRolesList.Add(new
         {
           u.Id,
-          Name = u.UserName,
+          Name = string.IsNullOrWhiteSpace(u.Name) ? u.UserName : u.Name,
           Email = u.Email,
           CreatedAt = u.CreatedAt,
           Roles = roles,
@@ -182,6 +183,7 @@ namespace KioskAPI.Controllers
       var query = this._context.Orders
           .Include(o => o.User)
           .Include(o => o.OrderItems)
+          .ThenInclude(i => i.Product)
           .AsQueryable();
 
       if (!string.IsNullOrEmpty(search))
@@ -199,8 +201,14 @@ namespace KioskAPI.Controllers
       }
 
       var total = await query.CountAsync().ConfigureAwait(true);
-      var items = await query.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync().ConfigureAwait(true);
-      this._logger.LogInformation("{Count} orders retrieved from database");
+      var items = await query
+          .OrderByDescending(o => o.OrderDate)
+          .ThenByDescending(o => o.OrderId)
+          .Skip((page - 1) * pageSize)
+          .Take(pageSize)
+          .ToListAsync()
+          .ConfigureAwait(true);
+      this._logger.LogInformation("{Count} orders retrieved from database", items.Count);
 
       this._logger.LogInformation("Returning order data");
       return this.Ok(new
@@ -219,6 +227,7 @@ namespace KioskAPI.Controllers
           Items = o.OrderItems.Select(i => new
           {
             i.ProductId,
+            ProductName = i.Product != null ? i.Product.Name : $"Product #{i.ProductId}",
             i.Quantity,
             i.PriceAtPurchase
           })
@@ -493,6 +502,66 @@ namespace KioskAPI.Controllers
       await this._context.SaveChangesAsync().ConfigureAwait(true);
       this._logger.LogInformation("Checkout completed | OrderId={OrderId}", order.OrderId);
       return this.Ok(new { message = "Checkout successful", orderId = order.OrderId });
+    }
+
+    /// <summary>
+    /// Completes a pending order by charging the customer's wallet.
+    /// </summary>
+    /// <param name="orderId">The order to complete.</param>
+    /// <returns>
+    /// 200 OK when the order is paid and completed,
+    /// 400 Bad Request if already paid, no wallet account, or insufficient balance,
+    /// 404 Not Found if the order does not exist.
+    /// </returns>
+    [HttpPost("orders/{orderId}/complete")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> CompleteOrder(int orderId)
+    {
+      var order = await this._context.Orders.FirstOrDefaultAsync(o => o.OrderId == orderId).ConfigureAwait(true);
+      if (order == null)
+      {
+        return this.NotFound(new { message = "Order not found" });
+      }
+
+      if (order.PaymentStatus == "Paid")
+      {
+        return this.BadRequest(new { message = "Order is already paid" });
+      }
+
+      var account = await this._context.Accounts.FirstOrDefaultAsync(a => a.UserId == order.UserId).ConfigureAwait(true);
+      if (account == null)
+      {
+        return this.BadRequest(new { message = "Customer has no wallet account" });
+      }
+
+      if (account.Balance < order.TotalAmount)
+      {
+        return this.BadRequest(new
+        {
+          message = $"Customer balance is too low (needs R{order.TotalAmount - account.Balance:0.00} more)",
+          remainingAmount = order.TotalAmount - account.Balance,
+        });
+      }
+
+      account.Balance -= order.TotalAmount;
+      account.LastUpdated = DateTime.UtcNow;
+      this._context.Transactions.Add(new Transaction
+      {
+        AccountId = account.AccountId,
+        OrderId = order.OrderId,
+        Type = "Checkout",
+        TotalAmount = order.TotalAmount,
+        Description = $"Payment for order #{order.OrderId} (completed by admin)",
+        CreatedAt = DateTime.UtcNow
+      });
+
+      order.Status = "Completed";
+      order.PaymentStatus = "Paid";
+
+      await this._context.SaveChangesAsync().ConfigureAwait(true);
+      this._logger.LogInformation("Admin completed order {OrderId} for user {UserId}", order.OrderId, order.UserId);
+
+      return this.Ok(new { message = "Order completed", orderId = order.OrderId });
     }
 
     /// <summary>

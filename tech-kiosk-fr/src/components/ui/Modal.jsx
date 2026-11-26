@@ -26,16 +26,26 @@ export default function Modal({
   const panelRef = useRef(null);
   const titleId = useId();
 
+  // Keep the latest onClose in a ref so the effect below only runs when the modal opens/closes.
+  // (Callers usually pass an inline arrow; depending on it would re-run the effect on every
+  // keystroke and steal focus from inputs inside the modal.)
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!open) return undefined;
 
     const previouslyFocused = document.activeElement;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    panelRef.current?.focus();
+
+    // Focus the dialog unless something inside it (e.g. an autoFocus input) already has focus.
+    if (!panelRef.current?.contains(document.activeElement)) panelRef.current?.focus();
 
     const onKeyDown = (e) => {
-      if (e.key === "Escape" && onClose) onClose();
+      if (e.key === "Escape" && onCloseRef.current) onCloseRef.current();
     };
     document.addEventListener("keydown", onKeyDown);
 
@@ -44,7 +54,7 @@ export default function Modal({
       document.body.style.overflow = previousOverflow;
       if (previouslyFocused instanceof HTMLElement) previouslyFocused.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

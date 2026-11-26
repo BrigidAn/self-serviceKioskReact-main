@@ -1,339 +1,401 @@
-import React, { useState, useEffect } from "react";
-import AdminLayout from "../AdminLayout";
-import "./ManageUsers.css";
-import Popup from "../components/Popup";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
-import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faEye, faEyeSlash } from "@fortawesome/free-solid-svg-icons";
-import { API_URL as BASE_API_URL } from "../../api/config";
+import { FiEye, FiEyeOff, FiUserPlus } from "react-icons/fi";
+import AdminLayout from "../AdminLayout";
+import { FilterChips, PageHeader, Pagination, StatusBadge, formatMoney } from "../components/AdminUI";
+import { Button, Modal } from "../../components/ui";
+import { API_URL, authHeaders } from "../../api/config";
+import "./ManageUsers.css";
 
-const ADMIN_API = `${BASE_API_URL}/Admin`;
-const AUTH_API = `${BASE_API_URL}/auth`;
+const PAGE_SIZE = 10;
+const MAX_TOPUP = 1500;
+const ROLE_FILTERS = [
+  { value: "all", label: "All" },
+  { value: "User", label: "Customers" },
+  { value: "Admin", label: "Admins" },
+];
+const EMPTY_NEW_USER = { name: "", email: "", password: "", role: "User" };
 
-function ManageUsers() {
-  const token = localStorage.getItem("token");
-const [showPassword, setShowPassword] = useState(false);
-
-  // Data
+export default function ManageUsers() {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
-
-  // Pagination
-  const [page, setPage] = useState(1);
-  const [pageSize] = useState(10);
-  const [total, setTotal] = useState(0);
+  const [search, setSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState("all");
   const [currentPage, setCurrentPage] = useState(1);
 
-  // Funds
-  const [amounts, setAmounts] = useState({});
+  const [topUpUser, setTopUpUser] = useState(null);
+  const [topUpAmount, setTopUpAmount] = useState("");
+  const [roleUser, setRoleUser] = useState(null);
+  const [newRole, setNewRole] = useState("User");
+  const [creating, setCreating] = useState(false);
+  const [newUser, setNewUser] = useState(EMPTY_NEW_USER);
+  const [showPassword, setShowPassword] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  // Popups
-  const [popup, setPopup] = useState(null);
-  const [rolePopup, setRolePopup] = useState(null);
-  const [createPopup, setCreatePopup] = useState(null);
-  const [createErrors, setCreateErrors] = useState({});
-
-  // Search
-  const [search, setSearch] = useState("");
-
-  /* ---------------- FETCH USERS ---------------- */
-  const fetchUsers = async () => {
+  /* ---------------- DATA ---------------- */
+  const fetchUsers = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(
-        `${ADMIN_API}/users?page=${currentPage}&pageSize=${pageSize}`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
+      const res = await fetch(`${API_URL}/admin/users?page=1&pageSize=500`, { headers: authHeaders() });
       const data = await res.json();
-      if (!res.ok) throw new Error("Failed to fetch users");
-
+      if (!res.ok) throw new Error("Failed to load users");
       setUsers(data.data || []);
-      setTotal(data.total);
     } catch (err) {
       toast.error(err.message);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchUsers();
-  }, [currentPage]);
+  }, [fetchUsers]);
 
-  const handlePageChange = (page) => {
-    if (page < 1 || page > totalPages) return;
-    setCurrentPage(page);
-  };
+  const filteredUsers = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return users.filter((u) => {
+      if (roleFilter !== "all" && !(u.roles || []).includes(roleFilter)) return false;
+      return !term || u.name.toLowerCase().includes(term) || u.email.toLowerCase().includes(term);
+    });
+  }, [users, search, roleFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredUsers.length / PAGE_SIZE));
+  const pageUsers = filteredUsers.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   /* ---------------- TOP UP ---------------- */
-  const requestTopUp = (userId) => {
-    const amount = Number(amounts[userId]);
-    if (!amount || amount <= 0) {
-      setPopup({
-        show: true,
-        type: "error",
-        message: "Please enter a valid amount greater than 0",
-      });
-      return;
-    }
-    if (amount > 1500) {
-      setPopup({
-        show: true,
-        type: "error",
-        userId,
-        amount,
-        message: "You cannot exceed R1500 per deposit",
-      });
-      return;
-    }
-    setPopup({
-      show: true,
-      type: "confirm",
-      userId,
-      amount,
-      message: `Are you sure you want to top up R${amount.toFixed(2)} for this user?`,
-    });
-  };
+  const amount = Number(topUpAmount);
+  const topUpError =
+    topUpAmount === "" ? "" : !(amount > 0) ? "Enter an amount greater than 0" : amount > MAX_TOPUP ? `Maximum R${MAX_TOPUP} per top-up` : "";
 
-  const confirmTopUp = async () => {
+  const submitTopUp = async () => {
+    setSaving(true);
     try {
-      const res = await fetch(`${ADMIN_API}/topup`, {
+      const res = await fetch(`${API_URL}/admin/topup`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ UserId: popup.userId, Amount: popup.amount }),
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ UserId: topUpUser.id, Amount: amount }),
       });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message);
-
-      toast.success("Balance updated");
-      setAmounts({});
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "Top-up failed");
+      toast.success(`${formatMoney(amount)} added to ${topUpUser.name}'s wallet`);
+      setTopUpUser(null);
       fetchUsers();
     } catch (err) {
       toast.error(err.message);
     } finally {
-      setPopup(null);
+      setSaving(false);
     }
   };
 
-  /* ---------------- ASSIGN ROLE ---------------- */
-  const confirmAssignRole = async () => {
+  /* ---------------- ROLE ---------------- */
+  const submitRole = async () => {
+    setSaving(true);
     try {
-      const res = await fetch(`${AUTH_API}/assign-role`, {
+      const res = await fetch(`${API_URL}/auth/assign-role`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ userId: rolePopup.user.id.toString(), role: rolePopup.role }),
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ userId: String(roleUser.id), role: newRole }),
       });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message);
-
-      toast.success("Role updated");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "Role update failed");
+      toast.success(`${roleUser.name} is now ${newRole === "Admin" ? "an admin" : "a customer"}`);
+      setRoleUser(null);
       fetchUsers();
     } catch (err) {
       toast.error(err.message);
     } finally {
-      setRolePopup(null);
+      setSaving(false);
     }
   };
 
-  /* ---------------- CREATE USER ---------------- */
-  const confirmCreateUser = async () => {
+  /* ---------------- CREATE ---------------- */
+  const createErrors = {
+    name: newUser.name.trim() ? "" : "Name is required",
+    email: !newUser.email.trim()
+      ? "Email is required"
+      : users.some((u) => u.email.toLowerCase() === newUser.email.trim().toLowerCase())
+      ? "A user with this email already exists"
+      : "",
+    password:
+      newUser.password.length >= 8 && /\d/.test(newUser.password) && /[a-z]/.test(newUser.password)
+        ? ""
+        : "At least 8 characters, with a lowercase letter and a number",
+  };
+  const [touched, setTouched] = useState({});
+  const createValid = !Object.values(createErrors).some(Boolean);
+
+  const submitCreate = async (e) => {
+    e?.preventDefault();
+    setTouched({ name: true, email: true, password: true });
+    if (!createValid) return;
+
+    setSaving(true);
     try {
-      const { name, email, password, role } = createPopup;
-
-      // Validation
-      const errors = {};
-      if (!name) errors.name = "Name is required";
-      if (!email) errors.email = "Email is required";
-      if (!password) errors.password = "Password is required";
-
-      const emailExists = users.some(u => u.email.toLowerCase() === email?.toLowerCase());
-      if (emailExists) errors.email = "Email already exists";
-
-      setCreateErrors(errors);
-      if (Object.keys(errors).length > 0) return;
-
-      // Create user
-      const res = await fetch(`${AUTH_API}/register`, {
+      const res = await fetch(`${API_URL}/auth/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, password }),
+        body: JSON.stringify({ name: newUser.name.trim(), email: newUser.email.trim(), password: newUser.password }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || "Registration failed");
-
-      // Assign role if not default
-      if (role && role !== "User") {
-        const roleRes = await fetch(`${AUTH_API}/assign-role`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ userId: data.userId, role }),
-        });
-        if (!roleRes.ok) throw new Error("Role assignment failed");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = Array.isArray(data) ? data.map((d) => d.description).join(" ") : data.message;
+        throw new Error(msg || "Could not create the user");
       }
 
-      toast.success("User created successfully");
+      if (newUser.role === "Admin") {
+        // registration doesn't return the id, so look the new user up to assign the role
+        const lookup = await fetch(`${API_URL}/admin/users?page=1&pageSize=5&search=${encodeURIComponent(newUser.email.trim())}`, {
+          headers: authHeaders(),
+        });
+        const created = (await lookup.json()).data?.find((u) => u.email.toLowerCase() === newUser.email.trim().toLowerCase());
+        if (created) {
+          await fetch(`${API_URL}/auth/assign-role`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...authHeaders() },
+            body: JSON.stringify({ userId: String(created.id), role: "Admin" }),
+          });
+        }
+      }
+
+      toast.success(`${newUser.name.trim()} was added`);
+      setCreating(false);
+      setNewUser(EMPTY_NEW_USER);
+      setTouched({});
       fetchUsers();
-      setCreatePopup(null);
     } catch (err) {
-      toast.error(err.message || "Something went wrong");
+      toast.error(err.message);
+    } finally {
+      setSaving(false);
     }
   };
 
-  const totalPages = Math.ceil(total / pageSize);
-
-  // Filter users by search
-  const filteredUsers = users.filter(
-    u => u.name.toLowerCase().includes(search.toLowerCase()) || u.email.toLowerCase().includes(search.toLowerCase())
-  );
+  const fieldError = (key) => touched[key] && createErrors[key];
 
   return (
     <AdminLayout>
-      <div className="header-row">
-        <h1>Manage Users</h1>
-        <button onClick={() => { setCreatePopup({}); setCreateErrors({}); }}>+ Add User</button>
-      </div>
-
-      {/* SEARCH */}
-      <input
-        type="text"
-        placeholder="Search users..."
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        className="user-search"
+      <PageHeader
+        title="Users"
+        subtitle={loading ? "Loading…" : `${users.length} accounts`}
+        actions={
+          <Button
+            onClick={() => {
+              setNewUser(EMPTY_NEW_USER);
+              setTouched({});
+              setCreating(true);
+            }}
+          >
+            <FiUserPlus aria-hidden="true" /> Add user
+          </Button>
+        }
       />
 
-      {loading ? (
-        <p>Loading users...</p>
-      ) : (
-        <>
-          <table className="admin-table">
-            <thead>
+      <div className="adm-toolbar">
+        <input
+          type="search"
+          className="ui-input adm-search"
+          placeholder="Search by name or email…"
+          aria-label="Search users"
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setCurrentPage(1);
+          }}
+        />
+        <FilterChips
+          options={ROLE_FILTERS}
+          value={roleFilter}
+          onChange={(v) => {
+            setRoleFilter(v);
+            setCurrentPage(1);
+          }}
+          label="Role"
+        />
+      </div>
+
+      <div className="adm-table-wrap">
+        <table className="adm-table">
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Role</th>
+              <th className="num">Wallet balance</th>
+              <th className="actions"><span className="visually-hidden">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {pageUsers.length === 0 ? (
               <tr>
-                <th>Name</th>
-                <th>Email</th>
-                <th>Role</th>
-                <th>Balance</th>
-                <th>Top Up</th>
-                <th>Actions</th>
+                <td colSpan={4} className="adm-empty">{loading ? "Loading users…" : "No users match your search"}</td>
               </tr>
-            </thead>
-            <tbody>
-              {filteredUsers.map(u => (
-                <tr key={u.id}>
-                  <td>{u.name}</td>
-                  <td>{u.email}</td>
-                  <td>{u.roles.join(", ")}</td>
-                  <td>R {u.balance.toFixed(2)}</td>
-                  <td>
-                    <input
-                      type="number"
-                      value={amounts[u.id] || ""}
-                      onChange={(e) => setAmounts({ ...amounts, [u.id]: e.target.value })}
-                    />
-                    <button onClick={() => requestTopUp(u.id)}>Top Up</button>
-                  </td>
-                  <td>
-                    <button
-                      onClick={() => setRolePopup({ user: u, role: u.roles[0] })}
-                    >
-                      Edit Role
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+            ) : (
+              pageUsers.map((u) => {
+                const isAdmin = (u.roles || []).includes("Admin");
+                return (
+                  <tr key={u.id}>
+                    <td>
+                      <span className="user-cell">
+                        <span className="user-avatar" aria-hidden="true">{(u.name || "?").charAt(0).toUpperCase()}</span>
+                        <span>
+                          <span className="strong">{u.name}</span>
+                          <span className="adm-sub">{u.email}</span>
+                        </span>
+                      </span>
+                    </td>
+                    <td><StatusBadge tone={isAdmin ? "info" : "neutral"}>{isAdmin ? "Admin" : "Customer"}</StatusBadge></td>
+                    <td className="num strong">{formatMoney(u.balance)}</td>
+                    <td className="actions">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          setTopUpUser(u);
+                          setTopUpAmount("");
+                        }}
+                      >
+                        Top up
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setRoleUser(u);
+                          setNewRole(isAdmin ? "Admin" : "User");
+                        }}
+                      >
+                        Change role
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
 
-          {/* PAGINATION */}
-          {totalPages > 1 && (
-            <div className="p-pagination">
-              <button disabled={currentPage === 1} onClick={() => handlePageChange(currentPage - 1)}>Prev</button>
-              {[...Array(totalPages)].map((_, i) => (
-                <button
-                  key={i}
-                  className={currentPage === i + 1 ? "active" : ""}
-                  onClick={() => handlePageChange(i + 1)}
-                >
-                  {i + 1}
-                </button>
-              ))}
-              <button disabled={currentPage === totalPages} onClick={() => handlePageChange(currentPage + 1)}>Next</button>
-            </div>
-          )}
-        </>
-      )}
+      <Pagination page={currentPage} totalPages={totalPages} onChange={setCurrentPage} />
 
-      {/* POPUPS */}
-      {popup && <Popup type="confirm" message={popup.message} onConfirm={confirmTopUp} onCancel={() => setPopup(null)} />}
+      {/* ---------- Top-up ---------- */}
+      <Modal
+        open={Boolean(topUpUser)}
+        onClose={() => setTopUpUser(null)}
+        title={`Top up ${topUpUser?.name ?? ""}'s wallet`}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setTopUpUser(null)}>Cancel</Button>
+            <Button loading={saving} disabled={!topUpAmount || Boolean(topUpError)} onClick={submitTopUp}>
+              Add {amount > 0 && !topUpError ? formatMoney(amount) : "funds"}
+            </Button>
+          </>
+        }
+      >
+        <p className="muted-text">Current balance: <strong>{formatMoney(topUpUser?.balance)}</strong></p>
+        <label className="form-field">
+          Amount (max R{MAX_TOPUP})
+          <input
+            type="number"
+            min="0.01"
+            max={MAX_TOPUP}
+            step="0.01"
+            inputMode="decimal"
+            value={topUpAmount}
+            onChange={(e) => setTopUpAmount(e.target.value)}
+            autoFocus
+          />
+          {topUpError && <span className="form-error">{topUpError}</span>}
+        </label>
+      </Modal>
 
-      {rolePopup && (
-        <Popup
-          type="confirm"
-          message={
-            <select value={rolePopup.role} onChange={(e) => setRolePopup({ ...rolePopup, role: e.target.value })}>
-              <option value="User">User</option>
+      {/* ---------- Role ---------- */}
+      <Modal
+        open={Boolean(roleUser)}
+        onClose={() => setRoleUser(null)}
+        title={`Change ${roleUser?.name ?? ""}'s role`}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setRoleUser(null)}>Cancel</Button>
+            <Button loading={saving} onClick={submitRole}>Save role</Button>
+          </>
+        }
+      >
+        <label className="form-field">
+          Role
+          <select value={newRole} onChange={(e) => setNewRole(e.target.value)}>
+            <option value="User">Customer</option>
+            <option value="Admin">Admin</option>
+          </select>
+        </label>
+        {newRole === "Admin" && <p className="muted-text">Admins can manage products, users, orders and wallets.</p>}
+      </Modal>
+
+      {/* ---------- Create ---------- */}
+      <Modal
+        open={creating}
+        onClose={() => setCreating(false)}
+        title="Add user"
+        closeOnOverlay={false}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setCreating(false)}>Cancel</Button>
+            <Button type="submit" form="create-user-form" loading={saving}>Create user</Button>
+          </>
+        }
+      >
+        <form id="create-user-form" className="form-stack" onSubmit={submitCreate} noValidate>
+          <label className="form-field">
+            Full name
+            <input
+              value={newUser.name}
+              onChange={(e) => setNewUser((u) => ({ ...u, name: e.target.value }))}
+              onBlur={() => setTouched((t) => ({ ...t, name: true }))}
+              autoFocus
+            />
+            {fieldError("name") && <span className="form-error">{createErrors.name}</span>}
+          </label>
+
+          <label className="form-field">
+            Email
+            <input
+              type="email"
+              value={newUser.email}
+              onChange={(e) => setNewUser((u) => ({ ...u, email: e.target.value }))}
+              onBlur={() => setTouched((t) => ({ ...t, email: true }))}
+            />
+            {fieldError("email") && <span className="form-error">{createErrors.email}</span>}
+          </label>
+
+          <label className="form-field">
+            Password
+            <span className="password-wrapper">
+              <input
+                type={showPassword ? "text" : "password"}
+                value={newUser.password}
+                onChange={(e) => setNewUser((u) => ({ ...u, password: e.target.value }))}
+                onBlur={() => setTouched((t) => ({ ...t, password: true }))}
+              />
+              <button
+                type="button"
+                className="eye-icon"
+                onClick={() => setShowPassword((s) => !s)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+              >
+                {showPassword ? <FiEyeOff /> : <FiEye />}
+              </button>
+            </span>
+            {fieldError("password") && <span className="form-error">{createErrors.password}</span>}
+          </label>
+
+          <label className="form-field">
+            Role
+            <select value={newUser.role} onChange={(e) => setNewUser((u) => ({ ...u, role: e.target.value }))}>
+              <option value="User">Customer</option>
               <option value="Admin">Admin</option>
             </select>
-          }
-          onConfirm={confirmAssignRole}
-          onCancel={() => setRolePopup(null)}
-        />
-      )}
-
-      {createPopup && (
-        <Popup
-          type="confirm"
-          disableConfirm={Object.values(createErrors).some(err => err)}
-          message={
-            <div className="form">
-              <input placeholder="Name" onChange={(e) => {
-                const name = e.target.value;
-                setCreatePopup(p => ({ ...p, name }));
-                setCreateErrors(prev => ({ ...prev, name: !name ? "Name is required" : "" }));
-              }} />
-              {createErrors.name && <span className="error">{createErrors.name}</span>}
-
-              <input placeholder="Email" onChange={(e) => {
-                const email = e.target.value;
-                setCreatePopup(p => ({ ...p, email }));
-                const emailExists = users.some(u => u.email.toLowerCase() === email.toLowerCase());
-                setCreateErrors(prev => ({ ...prev, email: !email ? "Email is required" : emailExists ? "Email already exists" : "" }));
-              }} />
-              {createErrors.email && <span className="error">{createErrors.email}</span>}
-
-             <div className="password-wrapper">
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    placeholder="Password"
-                    onChange={(e) => setCreatePopup(p => ({ ...p, password: e.target.value }))}
-                  />
-                  <span
-                    className="eye-icon"
-                    onClick={() => setShowPassword(prev => !prev)}
-                  >
-                    <FontAwesomeIcon icon={showPassword ? faEyeSlash : faEye} />
-                  </span>
-                </div>
-
-
-            {createErrors.password && (
-              <span className="error">{createErrors.password}</span>
-            )}
-
-              <select onChange={(e) => setCreatePopup(p => ({ ...p, role: e.target.value }))}>
-                <option value="User">User</option>
-                <option value="Admin">Admin</option>
-              </select>
-            </div>
-          }
-          onConfirm={confirmCreateUser}
-          onCancel={() => setCreatePopup(null)}
-        />
-      )}
+          </label>
+        </form>
+      </Modal>
     </AdminLayout>
   );
 }
-
-export default ManageUsers;

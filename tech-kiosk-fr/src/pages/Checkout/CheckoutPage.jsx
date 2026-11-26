@@ -212,7 +212,7 @@ export default function CheckoutPage() {
         ))}
       </div>
 
-      <Button size="lg" block onClick={handleCheckout}>
+      <Button size="lg" block className="checkout-confirm" onClick={handleCheckout}>
         Confirm checkout
       </Button>
 

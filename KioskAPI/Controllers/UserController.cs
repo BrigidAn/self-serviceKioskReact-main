@@ -99,52 +99,6 @@ namespace KioskAPI.Controllers
     }
 
     /// <summary>
-    /// Tops up the authenticated user's account balance.
-    /// </summary>
-    /// <param name="data">Top-up amount</param>
-    /// <returns>Confirmation and updated balance</returns>
-    [HttpPost("account/topup")]
-    public async Task<IActionResult> TopUp([FromBody] TopUpDto data)
-    {
-      if (data.Amount <= 0)
-      {
-        return this.BadRequest(new { message = "Amount must be greater than zero." });
-      }
-
-      int userId = this.GetJwtUserId();
-      var account = await this._context.Accounts
-          .Include(a => a.User)
-          .FirstOrDefaultAsync(a => a.User.Id == userId).ConfigureAwait(true);
-
-      if (account == null)
-      {
-        return this.NotFound(new { message = "Account not found." });
-      }
-
-      if (account.Balance + data.Amount > 100000)
-      {
-        return this.BadRequest(new { message = "Balance cannot exceed R100,000." });
-      }
-
-      account.Balance += data.Amount;
-      account.LastUpdated = DateTime.UtcNow;
-
-      var transaction = new Transaction
-      {
-        AccountId = account.AccountId,
-        Type = "credit",
-        TotalAmount = data.Amount,
-        Description = "Balance top-up",
-        CreatedAt = DateTime.UtcNow
-      };
-
-      this._context.Transactions.Add(transaction);
-      await this._context.SaveChangesAsync().ConfigureAwait(true);
-
-      return this.Ok(new { message = "Balance topped up successfully", balance = account.Balance });
-    }
-
-    /// <summary>
     /// Retrieves a specific user's profile (Admin-only).
     /// </summary>
     /// <param name="id">User ID</param>
